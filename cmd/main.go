@@ -51,6 +51,7 @@ func main() {
 	devices.Init()
 	notifications.Init()
 	metrics.Init()
+	updater.Init()
 
 	// Initialize SFX, recorder, and ML
 	if err := sfx.Init(); err != nil {
@@ -79,7 +80,6 @@ func main() {
 	if err := relaycomm.Init(); err != nil {
 		log.Fatalf("Failed to initialize relaycomm: %v", err)
 	}
-	updater.Init()
 
 	// Initialize pairing (BLE + helper)
 	if err := pairing.Init(); err != nil {

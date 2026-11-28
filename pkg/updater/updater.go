@@ -81,6 +81,12 @@ func (u *Updater) GetStatus() (UpdateStatus, string, string, time.Time) {
 	return u.status, u.availableVersion, u.errorMsg, u.scheduledFor
 }
 
+// IsUpdating reports whether an update is in progress
+func (u *Updater) IsUpdating() bool {
+	status, _, _, _ := u.GetStatus()
+	return status == StatusDownloading || status == StatusInstalling
+}
+
 // CheckForUpdates queries the relay server for available firmware updates
 func (u *Updater) CheckForUpdates() {
 	u.mu.RLock()

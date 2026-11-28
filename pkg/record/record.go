@@ -21,6 +21,7 @@ import (
 	"root-firmware/pkg/events"
 	"root-firmware/pkg/globals"
 	"root-firmware/pkg/sfx"
+	"root-firmware/pkg/updater"
 )
 
 const maxKeyframeBufferSize = 256 * 1024 // 256KB - must be big enough to contain full I-frame (SPS+PPS+IDR) for preview extraction
@@ -299,6 +300,11 @@ func (r *Recorder) videoWatchdog() {
 
 	for range ticker.C {
 		if !r.videoHeartbeat.Swap(false) {
+			// Updates are i/o intensive and can impact the camera stream
+			if updater.Get().IsUpdating() {
+				log.Println("Recorder: No video data received in last 10s (ignored - updating)")
+				continue
+			}
 			log.Println("Recorder: No video data received in last 10s")
 			r.videoBroadcast.closeAll()
 			sfx.Get().PlayCameraFailure()
