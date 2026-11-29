@@ -19,6 +19,7 @@ func resetSingletons() {
 	instance = nil
 	once = sync.Once{}
 	config.ResetForTesting()
+	deletionLoopOnce.Do(func() {})
 }
 
 func setupTestStorage(t *testing.T) func() {
