@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -26,7 +27,7 @@ import (
 const (
 	firmwareEndpoint   = "/firmware/observer/update"
 	updateCheckTimeout = 10 * time.Second
-	downloadTimeout    = 30 * time.Minute
+	stallTimeout       = 5 * time.Minute
 	raucBundlePath     = "/data/.update.raucb"
 )
 
@@ -272,9 +273,21 @@ func (u *Updater) installWithRAUC() error {
 }
 
 func (u *Updater) downloadFile(url, destination, expectedSHA256 string) error {
-	client := &http.Client{Timeout: downloadTimeout}
-	resp, err := client.Get(url)
+	// Abort stalled downloads
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stallTimer := time.AfterFunc(stallTimeout, cancel)
+	defer stallTimer.Stop()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("download stalled for %v", stallTimeout)
+		}
 		return fmt.Errorf("failed to download: %w", err)
 	}
 	defer resp.Body.Close()
@@ -295,11 +308,14 @@ func (u *Updater) downloadFile(url, destination, expectedSHA256 string) error {
 	// Download and hash simultaneously with progress logging
 	hash := sha256.New()
 	writer := io.MultiWriter(tmp, hash)
-	progressReader := &progressReader{r: resp.Body, total: resp.ContentLength}
+	progressReader := &progressReader{r: resp.Body, total: resp.ContentLength, stallTimer: stallTimer}
 
 	bytesWritten, err := io.Copy(writer, progressReader)
 	if err != nil {
 		tmp.Close()
+		if ctx.Err() != nil {
+			return fmt.Errorf("download stalled for %v", stallTimeout)
+		}
 		return fmt.Errorf("failed to write bundle: %w", err)
 	}
 	tmp.Close()
@@ -407,12 +423,16 @@ type progressReader struct {
 	total      int64
 	read       int64
 	lastLogged int
+	stallTimer *time.Timer
 }
 
 // Read reads the response and logs the download progress on updates
 func (p *progressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
 	p.read += int64(n)
+	if n > 0 && p.stallTimer != nil {
+		p.stallTimer.Reset(stallTimeout)
+	}
 	if p.total > 0 {
 		if percent := int(p.read * 10 / p.total); percent > p.lastLogged {
 			p.lastLogged = percent
