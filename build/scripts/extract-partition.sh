@@ -34,7 +34,7 @@ if [ -z "$PARTITION_INFO" ]; then
     exit 1
 fi
 
-# Parse start and size (parted output: " 5  1612709888B  6981419007B  5368709120B  logical  ext4")
+# Parted columns: partition number, start, end, size
 START_BYTES=$(echo "$PARTITION_INFO" | awk '{print $2}' | tr -d 'B')
 END_BYTES=$(echo "$PARTITION_INFO" | awk '{print $3}' | tr -d 'B')
 SIZE_BYTES=$((END_BYTES - START_BYTES + 1))
