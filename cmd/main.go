@@ -51,6 +51,7 @@ func main() {
 	devices.Init()
 	notifications.Init()
 	metrics.Init()
+	updater.Init()
 
 	// Initialize SFX, recorder, and ML
 	if err := sfx.Init(); err != nil {
@@ -79,7 +80,6 @@ func main() {
 	if err := relaycomm.Init(); err != nil {
 		log.Fatalf("Failed to initialize relaycomm: %v", err)
 	}
-	updater.Init()
 
 	// Initialize pairing (BLE + helper)
 	if err := pairing.Init(); err != nil {
@@ -92,10 +92,8 @@ func main() {
 	// Start relay connection (if relay domain configured)
 	relaycomm.Get().Start()
 
-	// Check for updates after 5s, then every 15 minutes
+	// Check for updates every 15 minutes (first check is triggered by initial relay connect)
 	go func() {
-		time.Sleep(5 * time.Second)
-		updater.Get().CheckForUpdates()
 		for range time.Tick(15 * time.Minute) {
 			updater.Get().CheckForUpdates()
 		}

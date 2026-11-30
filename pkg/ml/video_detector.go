@@ -155,7 +155,6 @@ func (d *videoDetector) postprocess(outputTensor *ort.Tensor[float32]) *VideoDet
 	var boxes [][4]float32
 	var scores []float32
 	var labels []int
-	topScores := map[string]float32{} // best score per label for logging
 
 	// Multi-scale feature map strides
 	strides := []int{8, 16, 32}
@@ -185,9 +184,6 @@ func (d *videoDetector) postprocess(outputTensor *ort.Tensor[float32]) *VideoDet
 						bestScore = score
 						bestClass = classID
 					}
-				}
-				if label := decodeLabel(bestClass); bestScore > topScores[label] {
-					topScores[label] = bestScore
 				}
 
 				if bestScore >= confThresh {

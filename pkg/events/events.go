@@ -358,7 +358,6 @@ func (s *Storage) writeEventLog(eventLog *EventLog) error {
 // cleanupForRecording deletes old recordings until we have enough space
 func (s *Storage) cleanupForRecording(recordingSize int64) error {
 	needed := recordingSize + minFreeSpace
-	maxIterations := 50
 
 	// Read event log once upfront
 	eventLog, err := s.readEventLog()
@@ -377,8 +376,7 @@ func (s *Storage) cleanupForRecording(recordingSize int64) error {
 		return nil
 	}
 
-	deletions := 0
-	for deletions < maxIterations {
+	for {
 		free, err := s.getFreeSpace()
 		if err != nil {
 			flush()
@@ -397,11 +395,7 @@ func (s *Storage) cleanupForRecording(recordingSize int64) error {
 		// Remove oldest event (first in array)
 		deleteEventFiles(eventLog.Events[0].ID)
 		eventLog.Events = eventLog.Events[1:]
-		deletions++
 	}
-
-	flush()
-	return fmt.Errorf("failed to free enough space after %d deletions", maxIterations)
 }
 
 // getFreeSpace returns free space in bytes on data partition
