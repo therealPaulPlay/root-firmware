@@ -4,8 +4,8 @@
 # Usage: sudo ./create-config-variants.sh <base.img> <version>
 #
 # Produces one image per variant:
-#   root-observer-<version>-auto-detect.img  (any officially supported Pi camera module)
-#   root-observer-<version>-custom.img       (ROOT hardware)
+#   root-observer-<version>-pi-auto-v1.img  (auto-detect official Pi camera module)
+#   root-observer-<version>-imx290-v1.img   (ROOT hardware)
 #
 # Prerequisites: losetup, kpartx, mount (FAT32 support)
 # Note: Requires sudo/root for loop device operations
@@ -31,7 +31,7 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-VARIANTS=(auto-detect custom)
+VARIANTS=(pi-auto-v1 imx290-v1)
 LAST_VARIANT="${VARIANTS[-1]}"
 BOOTLOADER_PART=1
 BOOT_PARTS=(2 3)

@@ -187,8 +187,8 @@ jobs:
       - name: Compress images
         run: |
           VERSION="${{ needs.build-firmware.outputs.version }}"
-          gzip -9 "root-observer-${VERSION}-auto-detect.img"
-          gzip -9 "root-observer-${VERSION}-custom.img"
+          gzip -9 "root-observer-${VERSION}-pi-auto-v1.img"
+          gzip -9 "root-observer-${VERSION}-imx290-v1.img"
 
       - name: Calculate bundle hash and create metadata
         id: bundle-hash
@@ -270,11 +270,11 @@ jobs:
           s3cmd rm "s3://${S3_BUCKET}/rootprivacy/firmware/observer/updates/${CHANNEL}/" --recursive --force || true
 
           echo "Uploading images..."
-          s3cmd put "artifacts/root-observer-${VERSION}-auto-detect.img.gz" \
-            "s3://${S3_BUCKET}/rootprivacy/firmware/observer/images/${CHANNEL}/root-observer-${VERSION}-auto-detect.img.gz" \
+          s3cmd put "artifacts/root-observer-${VERSION}-pi-auto-v1.img.gz" \
+            "s3://${S3_BUCKET}/rootprivacy/firmware/observer/images/${CHANNEL}/root-observer-${VERSION}-pi-auto-v1.img.gz" \
             --acl-public
-          s3cmd put "artifacts/root-observer-${VERSION}-custom.img.gz" \
-            "s3://${S3_BUCKET}/rootprivacy/firmware/observer/images/${CHANNEL}/root-observer-${VERSION}-custom.img.gz" \
+          s3cmd put "artifacts/root-observer-${VERSION}-imx290-v1.img.gz" \
+            "s3://${S3_BUCKET}/rootprivacy/firmware/observer/images/${CHANNEL}/root-observer-${VERSION}-imx290-v1.img.gz" \
             --acl-public
 
           echo "Uploading RAUC bundle..."

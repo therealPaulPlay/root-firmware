@@ -1,0 +1,2 @@
+# IMX290 variant for ROOT hardware
+dtoverlay=imx290
