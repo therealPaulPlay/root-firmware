@@ -118,25 +118,25 @@ func TestBroadcast_CloseAll(t *testing.T) {
 	}
 }
 
-// --- MicEnabled tests ---
+// --- IsMicEnabled tests ---
 
-func TestMicEnabled_DefaultTrue(t *testing.T) {
+func TestIsMicEnabled_DefaultTrue(t *testing.T) {
 	cleanup := setupTestRecord(t)
 	defer cleanup()
 
-	if !MicEnabled() {
-		t.Error("MicEnabled() should default to true")
+	if !IsMicEnabled() {
+		t.Error("IsMicEnabled() should default to true")
 	}
 }
 
-func TestMicEnabled_ExplicitlyDisabled(t *testing.T) {
+func TestIsMicEnabled_ExplicitlyDisabled(t *testing.T) {
 	cleanup := setupTestRecord(t)
 	defer cleanup()
 
 	config.Get().SetKey("microphoneEnabled", false)
 
-	if MicEnabled() {
-		t.Error("MicEnabled() should return false when disabled")
+	if IsMicEnabled() {
+		t.Error("IsMicEnabled() should return false when disabled")
 	}
 }
 

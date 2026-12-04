@@ -274,7 +274,7 @@ func handleStartStream(clientID string, payload []byte, respond rootproto.Respon
 	}
 
 	// Only start audio if video started to prevent orphaned audio streams
-	if StartVideoStreamForClient(clientID, MsgStreamVideoChunk) && record.MicEnabled() {
+	if StartVideoStreamForClient(clientID, MsgStreamVideoChunk) && record.IsMicEnabled() {
 		StartAudioStreamForClient(clientID)
 	}
 
@@ -288,7 +288,7 @@ func handleContinueStream(clientID string, payload []byte, respond rootproto.Res
 }
 
 func handleGetMicrophone(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	return successReply(map[string]any{"enabled": record.MicEnabled()})
+	return successReply(map[string]any{"enabled": record.IsMicEnabled()})
 }
 
 func handleSetMicrophone(clientID string, payload []byte, respond rootproto.RespondFn) any {
@@ -328,7 +328,7 @@ func handleSetRecordingSound(clientID string, payload []byte, respond rootproto.
 }
 
 func handleGetCameraFlip(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	return successReply(map[string]any{"enabled": record.FlipEnabled()})
+	return successReply(map[string]any{"enabled": record.IsFlipEnabled()})
 }
 
 func handleSetCameraFlip(clientID string, payload []byte, respond rootproto.RespondFn) any {
@@ -340,7 +340,7 @@ func handleSetCameraFlip(clientID string, payload []byte, respond rootproto.Resp
 	}
 	// Stop viewer streams before the camera restarts underneath them (their muxer can't survive the cut)
 	// The restart flag set to true tells clients that they should initiate a new stream
-	if record.FlipEnabled() != req.Enabled {
+	if record.IsFlipEnabled() != req.Enabled {
 		streams.mu.Lock()
 		for _, id := range slices.Collect(maps.Keys(streams.video)) {
 			streams.stopVideoLocked(id, "Camera restarting", true)

@@ -1,2 +1,9 @@
 # IMX290 variant for ROOT hardware
 dtoverlay=imx290
+
+# I2S microphone
+dtoverlay=adau7002-simple
+
+# IR lights and IR-cut filter
+dtoverlay=gpio-led,gpio=26,label=ir-led
+dtoverlay=gpio-led,gpio=12,label=ir-cut

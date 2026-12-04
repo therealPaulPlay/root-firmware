@@ -135,6 +135,7 @@ ssh observer@ROOT-Observer.local 'pgrep -f root-firmware'
 | Globals | Constants that are reused across packages. |
 | Logger | Collect logs and store them in a file. |
 | ML | ONNX-based event detection. The object detection pipeline is inspired by [Secluso's](https://github.com/secluso/secluso) implementation. |
+| NightVision | Switch the IR lights and IR-cut filter on/off based on the brightness measured from the video. |
 | Notifications | Send notifications to the relay server's notification router. |
 | Pairing | Bluetooth Low Energy endpoints for the pairing process. |
 | Record | Record video and audio. Input from camera and mic is constantly read and fanned out to multiple consumers (e.g. stream and/or recording). |

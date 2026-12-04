@@ -21,14 +21,19 @@ func newMotionDetector() *motionDetector {
 	return &motionDetector{}
 }
 
-func (m *motionDetector) detectMotion(img image.Image) bool {
-	gray := toGrayscale(img)
+// reset sets img as the new background for a fresh start
+func (m *motionDetector) reset(img image.Image) {
+	m.background = toGrayscale(img)
+}
 
+func (m *motionDetector) detectMotion(img image.Image) bool {
 	// Initialize background on first frame
 	if m.background == nil {
-		m.background = gray
+		m.reset(img)
 		return false
 	}
+
+	gray := toGrayscale(img)
 
 	// Count changed pixels and update background
 	changedPixels := 0

@@ -25,6 +25,7 @@ import (
 )
 
 const maxKeyframeBufferSize = 256 * 1024 // 256KB - must be big enough to contain full I-frame (SPS+PPS+IDR) for preview extraction
+const i2sMicCard = "adau7002"            // ALSA card name of the I2S microphone (adau7002-simple overlay)
 
 type Recorder struct {
 	mu             sync.RWMutex
@@ -142,7 +143,7 @@ func Get() *Recorder {
 	return instance
 }
 
-func MicEnabled() bool {
+func IsMicEnabled() bool {
 	val, ok := config.Get().GetKey("microphoneEnabled")
 	if !ok {
 		return true
@@ -151,7 +152,7 @@ func MicEnabled() bool {
 	return ok && b
 }
 
-func FlipEnabled() bool {
+func IsFlipEnabled() bool {
 	val, ok := config.Get().GetKey("flipCamera")
 	if !ok {
 		return false
@@ -161,19 +162,18 @@ func FlipEnabled() bool {
 }
 
 // getMicDevice returns the plughw device string for the first available microphone, or empty string if none
-func getMicDevice() string {
+func getMicDevice() (device string, i2s bool) {
 	output, err := exec.Command("arecord", "-l").CombinedOutput()
 	if err != nil {
 		log.Printf("Recorder: Error getting microphone (arecord failed): %v", err)
-		return ""
+		return "", false
 	}
 
-	matches := regexp.MustCompile(`card (\d+):.*device (\d+):`).FindSubmatch(output)
-	if len(matches) >= 3 {
-		return fmt.Sprintf("plughw:%s,%s", matches[1], matches[2])
+	matches := regexp.MustCompile(`card (\d+): (\S+).*device (\d+):`).FindSubmatch(output)
+	if matches == nil {
+		return "", false
 	}
-
-	return ""
+	return fmt.Sprintf("plughw:%s,%s", matches[1], matches[3]), string(matches[2]) == i2sMicCard
 }
 
 func (r *Recorder) startCamera() error {
@@ -189,7 +189,7 @@ func (r *Recorder) startCamera() error {
 		"-b", fmt.Sprintf("%d", globals.CameraBitrate),
 		"-g", fmt.Sprintf("%d", globals.CameraGOPSize),
 	}
-	if FlipEnabled() {
+	if IsFlipEnabled() {
 		args = append(args, "--rotation", "180")
 	}
 	cmd := exec.Command("rpicam-vid", args...)
@@ -314,19 +314,27 @@ func (r *Recorder) videoWatchdog() {
 }
 
 func (r *Recorder) startMicrophone() error {
-	micDevice := getMicDevice()
+	micDevice, i2s := getMicDevice()
 	if micDevice == "" {
 		return fmt.Errorf("no microphone available")
 	}
 
-	// Apply 2x volume gain to boost microphone input
-	exec.Command("amixer", "-D", micDevice, "sset", "Mic", "100%").Run()
+	var format string
+	var channels int
+	if i2s {
+		// I2S mic, 32 bit stereo capture
+		format, channels = "S32_LE", 2
+	} else {
+		// USB mic, 16 bit mono capture
+		format, channels = "S16_LE", 1
+		exec.Command("amixer", "-D", micDevice, "sset", "Mic", "100%").Run() // Apply 2x volume gain
+	}
 
 	cmd := exec.Command("arecord",
 		"-D", micDevice,
-		"-f", "S16_LE",
+		"-f", format,
 		"-r", fmt.Sprintf("%d", globals.AudioSampleRate),
-		"-c", fmt.Sprintf("%d", globals.AudioChannels),
+		"-c", fmt.Sprintf("%d", channels),
 		"-t", "raw",
 	)
 
@@ -340,21 +348,25 @@ func (r *Recorder) startMicrophone() error {
 	}
 
 	r.audioCmd = cmd
-	go r.audioBroadcastLoop(stdout)
+	go r.audioBroadcastLoop(stdout, i2s)
 	log.Println("Recorder: Microphone (audio broadcast) started")
 	return nil
 }
 
-func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser) {
+func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 	defer stdout.Close()
 
 	chunkBuffer := make([]byte, 0, globals.AudioChunkSize)
 	readBuffer := make([]byte, 4096)
 
 	for {
-		n, err := stdout.Read(readBuffer)
+		n, err := io.ReadFull(stdout, readBuffer) // Full read (instead of io.Read) is needed to keep the I2S frames aligned
 		if n > 0 {
-			chunkBuffer = append(chunkBuffer, readBuffer[:n]...)
+			data := readBuffer[:n]
+			if i2s {
+				data = s32StereoToS16MonoWithGain(data, 4) // i2s outputs stereo data, convert to mono (4 gain bits = 16x volume)
+			}
+			chunkBuffer = append(chunkBuffer, data...)
 			if len(chunkBuffer) >= globals.AudioChunkSize {
 				r.audioRing.push(chunkBuffer)
 				r.audioBroadcast.write(chunkBuffer)
@@ -363,7 +375,7 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser) {
 		}
 
 		if err != nil {
-			if err != io.EOF {
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
 				log.Printf("Recorder: Audio broadcast error: %v", err)
 			}
 			r.audioBroadcast.closeAll()
@@ -429,7 +441,7 @@ func (r *Recorder) StartRecording(outputPath string, withLookback bool) {
 	r.recordPath = outputPath
 	r.recordStart = time.Now()
 	r.recordLookback = withLookback
-	r.recordMic = MicEnabled()
+	r.recordMic = IsMicEnabled()
 	log.Printf("Recorder: Started recording to %s", outputPath)
 }
 
@@ -491,6 +503,12 @@ func (r *Recorder) StopRecording(eventID string, eventType string, preview []byt
 	return duration, nil
 }
 
+func (r *Recorder) IsRecording() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.recording
+}
+
 var ErrNoFrame = errors.New("no frame available yet") // Expected briefly after boot
 
 func (r *Recorder) CapturePreview(x int, y int) (image.Image, error) {
@@ -531,7 +549,7 @@ func (r *Recorder) CaptureViewfinderFrame() ([]byte, error) {
 }
 
 func (r *Recorder) SetCameraFlip(flip bool) error {
-	if FlipEnabled() == flip {
+	if IsFlipEnabled() == flip {
 		return nil
 	}
 	if err := config.Get().SetKey("flipCamera", flip); err != nil {

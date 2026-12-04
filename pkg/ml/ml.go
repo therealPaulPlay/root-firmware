@@ -13,6 +13,7 @@ import (
 	"root-firmware/pkg/config"
 	"root-firmware/pkg/events"
 	"root-firmware/pkg/globals"
+	"root-firmware/pkg/nightvision"
 	"root-firmware/pkg/notifications"
 	"root-firmware/pkg/record"
 	"root-firmware/pkg/sfx"
@@ -40,8 +41,9 @@ type ML struct {
 	recordingPreview        []byte
 	recordingVideoDetection *events.VideoDetectionResult
 	recordingAudioDetection *events.AudioDetectionResult
-	recordingSplitAfter     time.Duration // wall-clock time until split
+	recordingSplitAfter     time.Duration // Wall-clock time until split
 	lastRecordedAt          time.Time
+	motionResetPending      bool
 	mu                      sync.Mutex
 }
 
@@ -98,6 +100,12 @@ func (m *ML) stopRecordingIfActive(reason string) {
 }
 
 func (m *ML) check() {
+	// Night vision switches result in a brightness change that would falsely count as motion
+	brightnessSettling := nightvision.Get().IsBrightnessSettling()
+	if brightnessSettling {
+		m.motionResetPending = true
+	}
+
 	// Check cooldown
 	m.mu.Lock()
 	if time.Since(m.lastRecordedAt) < cooldownDuration {
@@ -119,9 +127,6 @@ func (m *ML) check() {
 		return
 	}
 
-	// Check audio alert before visual pipeline
-	audioDetectionResult := m.alertDetector.detect()
-
 	// Capture frame
 	frame, err := record.Get().CapturePreview(640, 360)
 	if err != nil {
@@ -129,18 +134,37 @@ func (m *ML) check() {
 		return
 	}
 
+	// Check for audio alert
+	audioDetectionResult := m.alertDetector.detect()
+
 	// Motion gate followed by object detection
 	var eventType string
-	var videoDetection *VideoDetection
+	var videoDetectionResult *events.VideoDetectionResult
 
-	if m.motionDetector.detectMotion(frame) {
+	// Motion detection is paused while the brightness settles from a night vision switch
+	if m.motionResetPending {
+		m.mu.Lock()
+		if m.recordingPath != "" {
+			// Keep recordings running (by copying the event data, as if the identical event was still detected)
+			eventType = m.recordingEvent
+			videoDetectionResult = m.recordingVideoDetection
+			audioDetectionResult = m.recordingAudioDetection
+		}
+		m.mu.Unlock()
+
+		// Reset motion detector background after settling
+		if !brightnessSettling {
+			m.motionDetector.reset(frame)
+			m.motionResetPending = false
+		}
+	} else if m.motionDetector.detectMotion(frame) {
 		det, detErr := m.objectDetector.detect(frame)
 		if detErr != nil {
 			// Log error, continue without event in case motion event is enabled
 			log.Printf("ML: Object detection failed: %v", detErr)
 		} else {
-			videoDetection = det
-			eventType = videoDetection.EventType
+			eventType = det.EventType
+			videoDetectionResult = det.Result
 
 			// Only set this event type if it's enabled
 			if eventType != "" && !events.IsEventTypeEnabled(eventType) {
@@ -160,7 +184,7 @@ func (m *ML) check() {
 		eventType = events.TypeAlert
 	}
 
-	// No recordable event — stop any active recording
+	// If there's no detected event, stop any active recording
 	if eventType == "" {
 		m.mu.Lock()
 		m.stopRecordingIfActive("no event detected")
@@ -168,17 +192,12 @@ func (m *ML) check() {
 		return
 	}
 
-	// Get video detection result metadata
-	var videoDetectionResult *events.VideoDetectionResult
-	if videoDetection != nil {
-		videoDetectionResult = videoDetection.Result
-	}
-
 	log.Printf("ML: Detected %s event", eventType)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.recordingPath == "" {
+		// Start fresh recording if none running
 		log.Printf("ML: Starting recording for %s event", eventType)
 		if err := m.startRecording(eventType, frame, videoDetectionResult, audioDetectionResult, true); err != nil {
 			log.Printf("ML: Failed to start recording: %v", err)

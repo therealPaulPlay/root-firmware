@@ -247,7 +247,7 @@ func SyncAudioStreams() {
 	streams.mu.Lock()
 	defer streams.mu.Unlock()
 
-	if record.MicEnabled() {
+	if record.IsMicEnabled() {
 		for clientID := range streams.video {
 			if _, hasAudio := streams.audio[clientID]; hasAudio {
 				continue

@@ -17,6 +17,7 @@ import (
 	"root-firmware/pkg/logger"
 	"root-firmware/pkg/metrics"
 	"root-firmware/pkg/ml"
+	"root-firmware/pkg/nightvision"
 	"root-firmware/pkg/notifications"
 	"root-firmware/pkg/pairing"
 	"root-firmware/pkg/record"
@@ -53,12 +54,15 @@ func main() {
 	metrics.Init()
 	updater.Init()
 
-	// Initialize SFX, recorder, and ML
+	// Initialize SFX, recorder, night vision, and ML
 	if err := sfx.Init(); err != nil {
 		log.Printf("Warning: failed to initialize SFX: %v", err)
 	}
 	if err := record.Init(); err != nil {
 		log.Fatalf("Failed to initialize recorder: %v", err)
+	}
+	if err := nightvision.Init(); err != nil {
+		log.Printf("Warning: night vision disabled: %v", err)
 	}
 	if err := ml.Init(); err != nil {
 		log.Fatalf("Failed to initialize ML: %v", err)
