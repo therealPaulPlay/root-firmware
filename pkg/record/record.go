@@ -358,13 +358,15 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 
 	chunkBuffer := make([]byte, 0, globals.AudioChunkSize)
 	readBuffer := make([]byte, 4096)
+	suppressor := newNoiseSuppressor()
 
 	for {
 		n, err := io.ReadFull(stdout, readBuffer) // Full read (instead of io.Read) is needed to keep the I2S frames aligned
-		if n > 0 {
+		if err == nil {
 			data := readBuffer[:n]
 			if i2s {
 				data = s32StereoToS16MonoWithGain(data, 4) // i2s outputs stereo data, convert to mono (4 gain bits = 16x volume)
+				suppressor.applyToS16Mono(data)
 			}
 			chunkBuffer = append(chunkBuffer, data...)
 			if len(chunkBuffer) >= globals.AudioChunkSize {
@@ -372,9 +374,7 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 				r.audioBroadcast.write(chunkBuffer)
 				chunkBuffer = chunkBuffer[:0]
 			}
-		}
-
-		if err != nil {
+		} else {
 			if err != io.EOF && err != io.ErrUnexpectedEOF {
 				log.Printf("Recorder: Audio broadcast error: %v", err)
 			}
