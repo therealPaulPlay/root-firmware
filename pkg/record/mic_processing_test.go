@@ -30,7 +30,7 @@ func TestNoiseSuppressor(t *testing.T) {
 	// 1 second of digital silence (starting mic), then 3 seconds of steady noise with a quarter second
 	// of digital silence in the middle (mic dropout) and a loud 1 kHz tone during the last second
 	random := rand.New(rand.NewSource(1))
-	data := make([]byte, 4*2*globals.AudioSampleRate)
+	data := make([]byte, 4*globals.AudioBytesPerSecond)
 	for i := len(data) / 4; i < len(data); i += 2 {
 		if i >= len(data)*9/16 && i < len(data)*5/8 {
 			continue

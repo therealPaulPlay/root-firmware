@@ -326,7 +326,7 @@ func (r *Recorder) startMicrophone() error {
 		format, channels = "S32_LE", 2
 	} else {
 		// USB mic, 16 bit mono capture
-		format, channels = "S16_LE", 1
+		format, channels = "S16_LE", globals.AudioChannels
 		exec.Command("amixer", "-D", micDevice, "sset", "Mic", "100%").Run() // Apply 2x volume gain
 	}
 

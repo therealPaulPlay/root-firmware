@@ -24,7 +24,7 @@ const (
 )
 
 // 10s of raw 48kHz S16_LE
-const alertInputBytes = alertWindowSeconds * globals.AudioSampleRate * (globals.AudioBitsPerSample / 8)
+const alertInputBytes = alertWindowSeconds * globals.AudioBytesPerSecond
 
 type audioDetector struct {
 	mu           sync.Mutex

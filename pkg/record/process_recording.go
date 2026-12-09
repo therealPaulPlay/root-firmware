@@ -84,7 +84,7 @@ func muxAudio(entries []lookbackEntry, videoEntries []lookbackEntry, outputPath 
 	gopInterval := time.Second * time.Duration(globals.CameraGOPSize) / time.Duration(globals.CameraFramerate)
 	videoStart := videoEntries[0].timestamp
 	videoActualStart := videoStart.Add(-gopInterval)
-	bytesPerSec := float64(globals.AudioSampleRate * 2)
+	bytesPerSec := float64(globals.AudioBytesPerSecond)
 
 	// The video timeline may contain gaps, audio recorded during a video gap is cut
 	type timeRange struct{ start, end time.Time }
@@ -102,7 +102,7 @@ func muxAudio(entries []lookbackEntry, videoEntries []lookbackEntry, outputPath 
 			prev = e
 			continue
 		}
-		chunkDur := time.Duration(len(e.data)) * time.Second / time.Duration(globals.AudioSampleRate*2)
+		chunkDur := time.Duration(len(e.data)) * time.Second / time.Duration(globals.AudioBytesPerSecond)
 		if pcm.Len() == 0 {
 			audioStart := e.timestamp.Add(-chunkDur)
 			lead := videoActualStart.Sub(audioStart)
@@ -145,7 +145,7 @@ func muxAudio(entries []lookbackEntry, videoEntries []lookbackEntry, outputPath 
 	var adtsBuf bytes.Buffer
 	enc, err := aac.NewEncoder(&adtsBuf, &aac.Options{
 		SampleRate:  globals.AudioSampleRate,
-		NumChannels: 1,
+		NumChannels: globals.AudioChannels,
 	})
 	if err != nil {
 		log.Printf("Recorder: Failed to create AAC encoder: %v", err)
