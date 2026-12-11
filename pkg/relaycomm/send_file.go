@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 	"time"
 
 	rootproto "github.com/therealPaulPlay/root-e2ee-protocol/go-server"
 
 	"root-firmware/pkg/config"
+	"root-firmware/pkg/globals"
 )
 
 // decryptFileToReader decrypts a file and returns a reader for the plaintext content
@@ -32,11 +34,16 @@ func decryptFileToReader(filePath string, key []byte) (io.Reader, int64, error) 
 	return bytes.NewReader(plaintext), int64(len(plaintext)), nil
 }
 
+var activeFileTransfersCount atomic.Int32
+
 // SendFileInChunksAsync reads a file and pushes it to the client in chunks
 func SendFileInChunksAsync(clientID, filePath, fileType string, metadata map[string]any, onComplete func()) {
+	activeFileTransfersCount.Add(1)
 	go func() {
-		const chunkSize = 1 * 1024 * 1024                 // 1MB chunks
-		const delayBetweenChunks = 250 * time.Millisecond // 4/s rate limit = ~4MB/sec throughput
+		// Chunks are still queued when this returns, a barely fast-enough connection roughly takes recording's length in seconds to send it
+		defer time.AfterFunc(globals.MaxRecordDuration, func() { activeFileTransfersCount.Add(-1) })
+		const chunkSize = 1 * 1024 * 1024                 // 1 MiB chunks
+		const delayBetweenChunks = 250 * time.Millisecond // 4/s rate limit = ~4 MiB/sec throughput
 
 		fileEncryptionKey, err := config.Get().GetFileEncryptionKeyAES256()
 		if err != nil {
@@ -73,7 +80,7 @@ func SendFileInChunksAsync(clientID, filePath, fileType string, metadata map[str
 			if metadata != nil {
 				payload["metadata"] = metadata
 			}
-			_ = Get().server.Push(clientID, MsgFileChunk, payload, lowPrioWriteFn())
+			_ = Get().server.Push(clientID, MsgFileChunk, payload, Get().enqueueLowPrio)
 
 			if chunkIndex < totalChunks-1 {
 				time.Sleep(delayBetweenChunks)
@@ -90,5 +97,5 @@ func pushFileError(clientID, errorMsg string) {
 	_ = Get().server.Push(clientID, MsgFileChunk, map[string]any{
 		"success": false,
 		"error":   errorMsg,
-	}, lowPrioWriteFn())
+	}, Get().enqueueLowPrio)
 }

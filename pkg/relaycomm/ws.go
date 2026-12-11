@@ -83,14 +83,6 @@ func (r *RelayComm) ClearClient(clientID string) error {
 	return r.server.ClearClient(clientID)
 }
 
-// lowPrioWriteFn returns a WriteFn that routes outbound envelope bytes through the
-// low-priority send channel, used for server-initiated pushes (stream/file chunks)
-func lowPrioWriteFn() rootproto.WriteFn {
-	return func(bytes []byte) error {
-		return Get().enqueueLowPrio(bytes)
-	}
-}
-
 func (r *RelayComm) enqueueHighPrio(bytes []byte) error {
 	if r.sendChan == nil {
 		return fmt.Errorf("not connected")
@@ -222,11 +214,6 @@ func (r *RelayComm) dial(relayDomain string) *websocket.Conn {
 func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 	readDone := make(chan struct{})
 
-	// WriteFn for request replies (high-priority path)
-	replyWriteFn := func(bytes []byte) error {
-		return r.enqueueHighPrio(bytes)
-	}
-
 	// Reader goroutine
 	go func() {
 		defer close(readDone)
@@ -235,7 +222,7 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 			if err != nil {
 				return
 			}
-			if err := r.server.Receive(data, replyWriteFn); err != nil {
+			if err := r.server.Receive(data, r.enqueueHighPrio); err != nil {
 				log.Printf("RelayComm: Receive failed: %v", err)
 			}
 		}

@@ -47,6 +47,8 @@ const (
 	MsgGetCameraFlip            = "getCameraFlip"
 	MsgSetCameraFlip            = "setCameraFlip"
 	MsgGetHealth                = "getHealth"
+	MsgTestConnectionSpeed      = "testConnectionSpeed"
+	MsgConnectionSpeedResult    = "connectionSpeedResult"
 	MsgStartUpdate              = "startUpdate"
 	MsgRestart                  = "restart"
 	MsgReset                    = "reset"
@@ -105,6 +107,7 @@ func registerHandlers(s *rootproto.Server) {
 	s.OnRequest(MsgSetNotificationCooldown, handleSetNotificationCooldown)
 
 	s.OnRequest(MsgGetHealth, handleGetHealth)
+	s.OnRequest(MsgTestConnectionSpeed, handleTestConnectionSpeed)
 	s.OnRequest(MsgStartUpdate, handleStartUpdate)
 	s.OnRequest(MsgRestart, handleRestart)
 	s.OnRequest(MsgReset, handleReset)
@@ -372,6 +375,35 @@ func handleGetHealth(clientID string, payload []byte, respond rootproto.RespondF
 		"uptimeSeconds": uptimeSeconds,
 		"metrics":       metrics.GetPoints(),
 	})
+}
+
+func handleTestConnectionSpeed(clientID string, payload []byte, respond rootproto.RespondFn) any {
+	// Stop all streams to avoid bandwidth being taken up by them
+	streams.mu.Lock()
+	for _, id := range slices.Collect(maps.Keys(streams.video)) {
+		streams.stopVideoLocked(id, "", false)
+		streams.stopAudioLocked(id, "", false)
+	}
+	streams.mu.Unlock()
+
+	// Discard queued chunks that would be sent
+	for range len(Get().lowPrioSendChan) {
+		select {
+		case <-Get().lowPrioSendChan:
+		default:
+		}
+	}
+
+	go func() {
+		result, err := wifi.Get().RunConnectionSpeedTest()
+		reply := successReply(map[string]any{"connectionSpeed": result})
+		if err != nil {
+			reply = errorReply(err.Error())
+		}
+		// The result is pushed afterwards since it can take a while
+		_ = Get().server.Push(clientID, MsgConnectionSpeedResult, reply, Get().enqueueHighPrio)
+	}()
+	return successReply(nil)
 }
 
 func handleStartUpdate(clientID string, payload []byte, respond rootproto.RespondFn) any {

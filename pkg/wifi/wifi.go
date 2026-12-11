@@ -202,6 +202,20 @@ func (w *WiFi) getActiveSSID() string {
 	return ""
 }
 
+func (w *WiFi) getActiveAccessPointBSSID() string {
+	output, _ := exec.Command("iw", "dev", "wlan0", "link").Output()
+	return parseAccessPoint(string(output))
+}
+
+func parseAccessPoint(output string) string {
+	rest, found := strings.CutPrefix(output, "Connected to ")
+	if !found {
+		return "" // Not connected
+	}
+	bssid, _, _ := strings.Cut(rest, " ")
+	return bssid
+}
+
 func (w *WiFi) getActiveRegDomain() string {
 	output, _ := exec.Command("iw", "reg", "get").Output()
 	for line := range strings.SplitSeq(string(output), "\n") {

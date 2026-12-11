@@ -3,6 +3,7 @@ package relaycomm
 import (
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"root-firmware/pkg/globals"
@@ -31,6 +32,8 @@ var streams = &streamManager{
 	video: make(map[string]*stream),
 	audio: make(map[string]*stream),
 }
+
+var lastChunkDropUnixMs atomic.Int64
 
 func init() {
 	go func() {
@@ -143,6 +146,10 @@ func sendLoop(s *stream) {
 				return
 			}
 			if err := pushStreamChunk(s.clientID, s.msgType, chunkIndex, data); err != nil {
+				// Drops caused by a file transfer are normal
+				if activeFileTransfersCount.Load() == 0 {
+					lastChunkDropUnixMs.Store(time.Now().UnixMilli())
+				}
 				if chunkIndex == 0 {
 					log.Printf("RelayComm: Failed to send init segment for %s: %v", s.clientID, err)
 					go func() {
@@ -169,7 +176,8 @@ func pushStreamChunk(clientID, msgType string, chunkIndex int, data []byte) erro
 		"success":    true,
 		"chunkIndex": chunkIndex,
 		"chunk":      data,
-	}, lowPrioWriteFn())
+		"dropping":   time.Since(time.UnixMilli(lastChunkDropUnixMs.Load())) < 10*time.Second,
+	}, Get().enqueueLowPrio)
 }
 
 func pushStreamError(clientID, msgType, errorMsg string, restart bool) {
@@ -177,7 +185,7 @@ func pushStreamError(clientID, msgType, errorMsg string, restart bool) {
 		"success": false,
 		"error":   errorMsg,
 		"restart": restart,
-	}, lowPrioWriteFn())
+	}, Get().enqueueLowPrio)
 }
 
 func StartVideoStreamForClient(clientID, msgType string) bool {

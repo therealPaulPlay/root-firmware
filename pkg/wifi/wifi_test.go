@@ -57,6 +57,27 @@ func TestParseNetworks_Empty(t *testing.T) {
 	}
 }
 
+func TestParseAccessPoint(t *testing.T) {
+	connected := `Connected to 3c:a6:2f:12:34:56 (on wlan0)
+	SSID: Home
+	freq: 2462.0
+	RX: 33731 bytes (136 packets)
+	TX: 23460 bytes (128 packets)
+	signal: -48 dBm
+	rx bitrate: 72.2 MBit/s
+	tx bitrate: 72.2 MBit/s
+	bss flags: short-preamble short-slot-time
+	dtim period: 1
+	beacon int: 100
+`
+	if got := parseAccessPoint(connected); got != "3c:a6:2f:12:34:56" {
+		t.Errorf("parseAccessPoint() = %q, want 3c:a6:2f:12:34:56", got)
+	}
+	if got := parseAccessPoint("Not connected.\n"); got != "" {
+		t.Errorf("parseAccessPoint() = %q, want empty", got)
+	}
+}
+
 func TestGet_PanicsWithoutInit(t *testing.T) {
 	resetSingletons()
 	defer resetSingletons()
