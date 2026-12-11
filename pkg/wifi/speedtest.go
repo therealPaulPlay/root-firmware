@@ -19,13 +19,10 @@ type ConnectionSpeedTest struct {
 // RunConnectionSpeedTest tests the connection to the relay
 func (w *WiFi) RunConnectionSpeedTest() (*ConnectionSpeedTest, error) {
 	relayDomain, _ := config.Get().GetKey("relayDomain")
-	return w.runConnectionSpeedTest(fmt.Sprintf("https://%v/speedtest", relayDomain))
-}
-
-func (w *WiFi) runConnectionSpeedTest(url string) (*ConnectionSpeedTest, error) {
+	url := fmt.Sprintf("https://%v/speedtest", relayDomain)
 	client := &http.Client{Timeout: 20 * time.Second} // Per request, the site waits longer than both take for the result
 
-	// Download first, so the upload reuses the connection
+	// Download first (the upload can reuse the connection = it doesn't time the DNS lookup, TLS handshake etc.)
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, err
@@ -41,7 +38,7 @@ func (w *WiFi) runConnectionSpeedTest(url string) (*ConnectionSpeedTest, error) 
 		return nil, fmt.Errorf("relay returned status %d", resp.StatusCode)
 	}
 
-	// Upload as much as the relay sent, so the relay alone decides the test size
+	// Upload as much as the relay sent
 	start = time.Now()
 	resp, err = client.Post(url, "application/octet-stream", bytes.NewReader(make([]byte, received)))
 	if err != nil {
@@ -53,9 +50,14 @@ func (w *WiFi) runConnectionSpeedTest(url string) (*ConnectionSpeedTest, error) 
 		return nil, fmt.Errorf("relay returned status %d", resp.StatusCode)
 	}
 
+	accessPointBSSID := w.getActiveAccessPointBSSID()
+	if accessPointBSSID == "" {
+		return nil, fmt.Errorf("not connected to an access point")
+	}
+
 	return &ConnectionSpeedTest{
 		UploadBps:        int64(uploadBps),
 		DownloadBps:      int64(downloadBps),
-		AccessPointBSSID: w.getActiveAccessPointBSSID(),
+		AccessPointBSSID: accessPointBSSID,
 	}, nil
 }
