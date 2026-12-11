@@ -378,15 +378,7 @@ func handleGetHealth(clientID string, payload []byte, respond rootproto.RespondF
 }
 
 func handleTestConnectionSpeed(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	// Stop all streams to avoid bandwidth being taken up by them
-	streams.mu.Lock()
-	for _, id := range slices.Collect(maps.Keys(streams.video)) {
-		streams.stopVideoLocked(id, "", false)
-		streams.stopAudioLocked(id, "", false)
-	}
-	streams.mu.Unlock()
-
-	// Discard queued chunks that would be sent
+	// Discard queued chunks that would be sent (before stopping, since that queues the closure message)
 	for range len(Get().lowPrioSendChan) {
 		select {
 		case <-Get().lowPrioSendChan:
@@ -394,9 +386,17 @@ func handleTestConnectionSpeed(clientID string, payload []byte, respond rootprot
 		}
 	}
 
+	// Stop all streams to avoid bandwidth being taken up by them
+	streams.mu.Lock()
+	for _, id := range slices.Collect(maps.Keys(streams.video)) {
+		streams.stopVideoLocked(id, "Testing connection speed", false)
+		streams.stopAudioLocked(id, "Testing connection speed", false)
+	}
+	streams.mu.Unlock()
+
 	go func() {
 		result, err := wifi.Get().RunConnectionSpeedTest()
-		reply := successReply(map[string]any{"connectionSpeed": result})
+		reply := successReply(map[string]any{"result": result})
 		if err != nil {
 			reply = errorReply(err.Error())
 		}
