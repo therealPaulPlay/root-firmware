@@ -134,7 +134,7 @@ func (c *Config) save() error {
 }
 
 // SetKey sets a config value and persists to disk
-// Pass nil to delete the key
+// Pass nil to delete the key, skipped if the key doesn't exist
 // Values are CBOR-normalized so that GetKey always returns the same types
 // as cbor.Unmarshal into map[string]any (e.g. []any instead of []string)
 func (c *Config) SetKey(key string, value any) error {
@@ -142,6 +142,9 @@ func (c *Config) SetKey(key string, value any) error {
 	defer c.mu.Unlock()
 
 	if value == nil {
+		if _, exists := c.data[key]; !exists {
+			return nil
+		}
 		delete(c.data, key)
 	} else {
 		normalized, err := cborNormalize(value)

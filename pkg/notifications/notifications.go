@@ -140,7 +140,7 @@ func (n *Notifications) SendEventToAll(eventType string, eventID string, preview
 		n.mu.Unlock()
 		return
 	}
-	title := strings.ToUpper(eventType[:1]) + eventType[1:] + " detected"
+	title := strings.ToUpper(eventType + " detected")
 	for _, entry := range n.getEntries() {
 		// One per device so in-flight state isn't shared, replaces any older undelivered notification
 		n.pending[entry.DeviceID] = &pendingNotification{title: title, eventID: eventID, preview: preview}

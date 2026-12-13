@@ -305,6 +305,20 @@ func TestCancelScheduledUpdate(t *testing.T) {
 	}
 }
 
+func TestUserLocation(t *testing.T) {
+	cleanup := setupTestUpdater(t)
+	defer cleanup()
+
+	if loc := userLocation(); loc != time.Local {
+		t.Errorf("userLocation() = %v, want system timezone without a country code", loc)
+	}
+
+	config.Get().SetKey("wifiCountryCode", "jp")
+	if loc := userLocation(); loc.String() != "Asia/Tokyo" {
+		t.Errorf("userLocation() = %v, want Asia/Tokyo", loc)
+	}
+}
+
 func TestBootConfirmFlow(t *testing.T) {
 	resetSingletons()
 	defer resetSingletons()

@@ -173,8 +173,8 @@ func (u *Updater) CheckForUpdates() {
 		u.downloadSHA256 = info.SHA256
 		u.errorMsg = ""
 
-		// Schedule auto-update if not already scheduled for this version and not a dev build
-		if !alreadyScheduled && globals.FirmwareVersion != "dev" {
+		// Schedule auto-update if not already scheduled for this version, not a dev build, and the clock is synced
+		if !alreadyScheduled && globals.FirmwareVersion != "dev" && clockSynced() {
 			u.scheduleAutoUpdate()
 		}
 	} else {
@@ -338,7 +338,7 @@ func (u *Updater) downloadFile(url, destination, expectedSHA256 string) error {
 // scheduleAutoUpdate picks a random time between 5:00-8:00 AM local time, or recovers a persisted schedule
 // mu must be held by the caller
 func (u *Updater) scheduleAutoUpdate() {
-	now := time.Now()
+	now := time.Now().In(userLocation())
 	scheduled := time.Time{}
 
 	// Try to recover a persisted schedule (e.g. after power outage)
@@ -375,6 +375,27 @@ func (u *Updater) scheduleAutoUpdate() {
 	})
 }
 
+// clockSynced reports whether systemd-timesyncd has synced via NTP yet
+func clockSynced() bool {
+	_, err := os.Stat("/run/systemd/timesync/synchronized")
+	return err == nil
+}
+
+// userLocation returns the timezone of the WiFi country code, or the system timezone (UTC) if there is none
+func userLocation() *time.Location {
+	country, _ := config.Get().GetKey("wifiCountryCode")
+	code, _ := country.(string)
+	table, _ := os.ReadFile("/usr/share/zoneinfo/zone.tab") // Lines of country code, coordinates, timezone
+	for line := range strings.Lines(string(table)) {
+		if fields := strings.Fields(line); len(fields) >= 3 && strings.EqualFold(fields[0], code) {
+			if loc, err := time.LoadLocation(fields[2]); err == nil {
+				return loc
+			}
+		}
+	}
+	return time.Local
+}
+
 // RemoveScheduledUpdateWithLock cancels a pending scheduled auto-update
 func (u *Updater) RemoveScheduledUpdateWithLock() {
 	u.mu.Lock()
@@ -382,7 +403,7 @@ func (u *Updater) RemoveScheduledUpdateWithLock() {
 	u.removeScheduledUpdate()
 }
 
-// removeScheduledUpdate is the internal version; mu must be held by the caller
+// removeScheduledUpdate is the internal version (mu must be held by the caller)
 func (u *Updater) removeScheduledUpdate() {
 	if u.scheduleTimer != nil {
 		u.scheduleTimer.Stop()
