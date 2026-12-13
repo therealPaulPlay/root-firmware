@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"sync"
 	"time"
 
@@ -121,6 +122,10 @@ func (r *RelayComm) Start() {
 		log.Println("RelayComm: Not starting, relay domain has invalid type")
 		return
 	}
+	if _, ok := config.Get().GetKey("relayKey"); !ok {
+		log.Println("RelayComm: Not starting, relay key not configured")
+		return
+	}
 
 	r.sendChan = make(chan []byte, 25) // Keep buffer low, don't overwhelm WS
 	r.lowPrioSendChan = make(chan []byte, 25)
@@ -189,13 +194,26 @@ func (r *RelayComm) run(relayDomain string) {
 	}
 }
 
+// relayURL returns the relay URL which contains the client ID and relay key
+func relayURL(relayDomain string) (string, bool) {
+	id, hasID := config.Get().GetKey("id")
+	key, hasKey := config.Get().GetKey("relayKey")
+	if !hasID || !hasKey {
+		return "", false
+	}
+
+	query := url.Values{}
+	query.Set("client-id", fmt.Sprint(id))
+	query.Set("key", fmt.Sprint(key))
+	return fmt.Sprintf("wss://%s/ws?%s", relayDomain, query.Encode()), true
+}
+
 func (r *RelayComm) dial(relayDomain string) *websocket.Conn {
-	id, ok := config.Get().GetKey("id")
+	wsURL, ok := relayURL(relayDomain)
 	if !ok {
 		return nil
 	}
 
-	url := fmt.Sprintf("wss://%s/ws?client-id=%s", relayDomain, id)
 	dialer := websocket.Dialer{
 		NetDial: func(network, addr string) (net.Conn, error) {
 			return net.DialTimeout(network, addr, dialTimeout)
@@ -203,9 +221,13 @@ func (r *RelayComm) dial(relayDomain string) *websocket.Conn {
 		HandshakeTimeout: dialTimeout,
 	}
 
-	conn, _, err := dialer.Dial(url, nil)
+	conn, resp, err := dialer.Dial(wsURL, nil)
 	if err != nil {
-		log.Printf("RelayComm: Dial failed: %v", err)
+		if resp != nil {
+			log.Printf("RelayComm: Dial failed: %v (relay responded with %s)", err, resp.Status)
+		} else {
+			log.Printf("RelayComm: Dial failed: %v", err)
+		}
 		return nil
 	}
 	return conn

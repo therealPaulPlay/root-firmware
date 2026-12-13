@@ -387,6 +387,7 @@ func initBLE() error {
 
 		var relayReq struct {
 			RelayDomain string `cbor:"relayDomain"`
+			RelayKey    string `cbor:"relayKey"`
 		}
 		if err := cbor.Unmarshal(decrypted, &relayReq); err != nil {
 			log.Printf("BLE: Relay parse failed: %v", err)
@@ -399,6 +400,19 @@ func initBLE() error {
 		if domain == "" || strings.Contains(domain, "://") || strings.Contains(domain, " ") || !strings.Contains(domain, ".") {
 			log.Printf("BLE: Invalid relay domain: %s", domain)
 			relayStatus = operationStatus{completed: true, success: false, error: "Invalid relay domain"}
+			return
+		}
+
+		if relayReq.RelayKey == "" {
+			log.Printf("BLE: Missing relay key")
+			relayStatus = operationStatus{completed: true, success: false, error: "Missing relay key"}
+			return
+		}
+
+		// The key is saved before the domain (so a stored domain always has a key)
+		if err := config.Get().SetKey("relayKey", relayReq.RelayKey); err != nil {
+			log.Printf("BLE: Failed to save relay key: %v", err)
+			relayStatus = operationStatus{completed: true, success: false, error: err.Error()}
 			return
 		}
 

@@ -44,17 +44,19 @@ const (
 )
 
 type FirmwareInfo struct {
-	Version    string `json:"version"`
-	URL        string `json:"url"`
-	SHA256     string `json:"sha256"`
-	Size       int64  `json:"size"`
-	Compatible string `json:"compatible"`
+	Version         string `json:"version"`
+	URL             string `json:"url"`
+	SHA256          string `json:"sha256"`
+	Size            int64  `json:"size"`
+	Compatible      string `json:"compatible"`
+	ReleaseNotesURL string `json:"releaseNotesUrl"`
 }
 
 type Updater struct {
 	mu               sync.RWMutex
 	status           UpdateStatus
 	availableVersion string
+	releaseNotesURL  string
 	downloadURL      string
 	downloadSHA256   string
 	errorMsg         string
@@ -76,15 +78,15 @@ func Get() *Updater {
 	return instance
 }
 
-func (u *Updater) GetStatus() (UpdateStatus, string, string, time.Time) {
+func (u *Updater) GetStatus() (UpdateStatus, string, string, string, time.Time) {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
-	return u.status, u.availableVersion, u.errorMsg, u.scheduledFor
+	return u.status, u.availableVersion, u.releaseNotesURL, u.errorMsg, u.scheduledFor
 }
 
 // IsUpdating reports whether an update is in progress
 func (u *Updater) IsUpdating() bool {
-	status, _, _, _ := u.GetStatus()
+	status, _, _, _, _ := u.GetStatus()
 	return status == StatusDownloading || status == StatusInstalling
 }
 
@@ -169,6 +171,7 @@ func (u *Updater) CheckForUpdates() {
 		alreadyScheduled := u.availableVersion == info.Version && !u.scheduledFor.IsZero()
 		u.status = StatusUpdateAvailable
 		u.availableVersion = info.Version
+		u.releaseNotesURL = info.ReleaseNotesURL
 		u.downloadURL = info.URL
 		u.downloadSHA256 = info.SHA256
 		u.errorMsg = ""

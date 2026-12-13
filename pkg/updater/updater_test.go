@@ -67,18 +67,22 @@ func TestGetStatus(t *testing.T) {
 	u.mu.Lock()
 	u.status = StatusUpdateAvailable
 	u.availableVersion = "2.0.0"
-	u.errorMsg = ""
+	u.releaseNotesURL = "https://example.com/releases/2.0.0"
+	u.errorMsg = "download failed"
 	u.mu.Unlock()
 
-	status, version, errMsg, _ := u.GetStatus()
+	status, version, releaseNotesURL, errMsg, _ := u.GetStatus()
 	if status != StatusUpdateAvailable {
 		t.Errorf("status = %s, want %s", status, StatusUpdateAvailable)
 	}
 	if version != "2.0.0" {
 		t.Errorf("availableVersion = %s, want 2.0.0", version)
 	}
-	if errMsg != "" {
-		t.Errorf("errorMsg = %s, want empty", errMsg)
+	if releaseNotesURL != "https://example.com/releases/2.0.0" {
+		t.Errorf("releaseNotesURL = %s, want https://example.com/releases/2.0.0", releaseNotesURL)
+	}
+	if errMsg != "download failed" {
+		t.Errorf("errorMsg = %s, want 'download failed'", errMsg)
 	}
 }
 
@@ -91,7 +95,7 @@ func TestSetError(t *testing.T) {
 
 	u.setError("something went wrong")
 
-	status, _, errMsg, _ := u.GetStatus()
+	status, _, _, errMsg, _ := u.GetStatus()
 	if status != StatusError {
 		t.Errorf("status = %s, want %s", status, StatusError)
 	}
@@ -251,7 +255,7 @@ func TestScheduleAutoUpdate(t *testing.T) {
 	u.scheduleAutoUpdate()
 	u.mu.Unlock()
 
-	_, _, _, scheduled := u.GetStatus()
+	_, _, _, _, scheduled := u.GetStatus()
 	if scheduled.IsZero() {
 		t.Fatal("scheduledFor should not be zero after scheduling")
 	}
@@ -291,13 +295,13 @@ func TestCancelScheduledUpdate(t *testing.T) {
 	u.scheduleAutoUpdate()
 	u.mu.Unlock()
 
-	if _, _, _, s := u.GetStatus(); s.IsZero() {
+	if _, _, _, _, s := u.GetStatus(); s.IsZero() {
 		t.Fatal("scheduledFor should not be zero after scheduling")
 	}
 
 	u.RemoveScheduledUpdateWithLock()
 
-	if _, _, _, s := u.GetStatus(); !s.IsZero() {
+	if _, _, _, _, s := u.GetStatus(); !s.IsZero() {
 		t.Error("scheduledFor should be zero after cancellation")
 	}
 	if val, ok := config.Get().GetKey("scheduledUpdateAt"); ok {

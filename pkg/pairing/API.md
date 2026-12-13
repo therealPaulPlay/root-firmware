@@ -158,3 +158,4 @@ Write then Read (encrypted)
 | Field | Type | Description |
 |-------|------|-------------|
 | relayDomain | string | Relay server domain |
+| relayKey | string | Relay server key |

@@ -13,7 +13,7 @@ import (
 const (
 	modelWidth  = 416
 	modelHeight = 416
-	confThresh  = 0.40 // 0.35-0.45 suggested for people, lower is more sensitve (0.35-0.39 falsely detects many black objects)
+	confThresh  = 0.45 // 0.35-0.45 suggested for people, lower is more sensitve (0.35-0.39 falsely detects many black objects)
 	nmsThresh   = 0.5
 	numClasses  = 80   // COCO classes (classifiers)
 	numAnchors  = 3598 // Anchor count from model

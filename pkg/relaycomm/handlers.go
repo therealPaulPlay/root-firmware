@@ -414,7 +414,7 @@ func handleStartUpdate(clientID string, payload []byte, respond rootproto.Respon
 }
 
 func handleGetUpdateStatus(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	status, availableVersion, updateError, scheduledFor := updater.Get().GetStatus()
+	status, availableVersion, releaseNotesURL, updateError, scheduledFor := updater.Get().GetStatus()
 	result := map[string]any{
 		"status":         string(status),
 		"currentVersion": globals.FirmwareVersion,
@@ -422,6 +422,9 @@ func handleGetUpdateStatus(clientID string, payload []byte, respond rootproto.Re
 	}
 	if availableVersion != "" {
 		result["availableVersion"] = availableVersion
+	}
+	if releaseNotesURL != "" {
+		result["releaseNotesUrl"] = releaseNotesURL
 	}
 	if updateError != "" {
 		result["error"] = updateError
@@ -433,7 +436,7 @@ func handleGetUpdateStatus(clientID string, payload []byte, respond rootproto.Re
 }
 
 func handleRestart(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	status, _, _, _ := updater.Get().GetStatus()
+	status, _, _, _, _ := updater.Get().GetStatus()
 	if status == updater.StatusDownloading || status == updater.StatusInstalling {
 		return errorReply("Cannot restart while update is in progress")
 	}
@@ -445,7 +448,7 @@ func handleRestart(clientID string, payload []byte, respond rootproto.RespondFn)
 }
 
 func handleReset(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	status, _, _, _ := updater.Get().GetStatus()
+	status, _, _, _, _ := updater.Get().GetStatus()
 	if status == updater.StatusDownloading || status == updater.StatusInstalling {
 		return errorReply("Cannot reset while update is in progress")
 	}

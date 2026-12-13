@@ -192,6 +192,8 @@ jobs:
 
       - name: Calculate bundle hash and create metadata
         id: bundle-hash
+        env:
+          RELEASE_NOTES_URL: ${{ github.event.release.html_url }}
         run: |
           VERSION="${{ needs.build-firmware.outputs.version }}"
           BUNDLE="root-observer-update-${VERSION}.raucb"
@@ -204,8 +206,8 @@ jobs:
 
           echo "Bundle: $BUNDLE (SHA256: $SHA256, Size: $SIZE bytes)"
 
-          printf '{\n  "version": "%s",\n  "sha256": "%s",\n  "size": %s,\n  "filename": "root-observer-update-%s.raucb",\n  "compatible": "root-observer",\n  "releasedAt": "%s"\n}\n' \
-            "$VERSION" "$SHA256" "$SIZE" "$VERSION" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" > latest.json
+          printf '{\n  "version": "%s",\n  "sha256": "%s",\n  "size": %s,\n  "filename": "root-observer-update-%s.raucb",\n  "compatible": "root-observer",\n  "releasedAt": "%s",\n  "releaseNotesUrl": "%s"\n}\n' \
+            "$VERSION" "$SHA256" "$SIZE" "$VERSION" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$RELEASE_NOTES_URL" > latest.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v5

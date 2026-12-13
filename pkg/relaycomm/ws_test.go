@@ -98,3 +98,47 @@ func TestRelayComm_Start_WithoutRelayDomain(t *testing.T) {
 		t.Error("Start() should not create sendChan when relay domain is not configured")
 	}
 }
+
+func TestRelayComm_Start_WithoutRelayKey(t *testing.T) {
+	cleanup := setupTestConfig(t)
+	defer cleanup()
+
+	if err := config.Init(); err != nil {
+		t.Fatalf("config.Init() error = %v", err)
+	}
+	if err := config.Get().SetKey("relayDomain", "relay.example.com"); err != nil {
+		t.Fatalf("SetKey(relayDomain) error = %v", err)
+	}
+
+	Init()
+	r := Get()
+	r.Start()
+
+	if r.sendChan != nil {
+		t.Error("Start() should not create sendChan when relay key is not configured")
+	}
+}
+
+func TestRelayURL(t *testing.T) {
+	cleanup := setupTestConfig(t)
+	defer cleanup()
+
+	if err := config.Init(); err != nil {
+		t.Fatalf("config.Init() error = %v", err)
+	}
+	if err := config.Get().SetKey("id", "product-1"); err != nil {
+		t.Fatalf("SetKey(id) error = %v", err)
+	}
+
+	if _, ok := relayURL("relay.example.com"); ok {
+		t.Error("relayURL() should not be usable without a relay key")
+	}
+
+	if err := config.Get().SetKey("relayKey", "a key&more"); err != nil {
+		t.Fatalf("SetKey(relayKey) error = %v", err)
+	}
+	got, ok := relayURL("relay.example.com")
+	if want := "wss://relay.example.com/ws?client-id=product-1&key=a+key%26more"; !ok || got != want {
+		t.Errorf("relayURL() with key = %q, %v, want %q", got, ok, want)
+	}
+}
