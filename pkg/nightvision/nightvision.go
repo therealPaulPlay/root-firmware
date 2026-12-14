@@ -1,7 +1,6 @@
 package nightvision
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -19,19 +18,20 @@ var (
 
 const (
 	checkInterval            = 2 * time.Second
-	darkThreshold            = 40 // Mean luma (0-255) gate, below this -> enable night vision
-	brightThreshold          = 90 // Mean luma (0-255) gate, above this -> disable night vision
+	darkThreshold            = 8  // Lux gate, below this -> enable night vision
+	brightThreshold          = 15 // Lux gate, above this -> disable night vision
 	requiredChecks           = 5  // Consecutive checks that have to agree to trigger a switch
 	brightnessSettleDuration = 3 * time.Second
 	minProbeDelay            = time.Minute
 	maxProbeDelay            = 4 * time.Minute
+	irLuxTolerance           = 0.25 // Share of irLuxDelta ignored as fluctuation
 )
 
 type state int
 
 const (
 	stateNight   state = iota // IR lights on, filter out
-	stateProbing              // Night with the IR lights briefly off, checks if it is bright without them
+	stateProbing              // Day on trial, checks if it is sufficiently bright without the IR lights
 	stateDay                  // IR lights off, filter in
 )
 
@@ -46,6 +46,8 @@ type NightVision struct {
 	changedAt  time.Time
 	streak     int           // Consecutive checks in favor of switching
 	probeDelay time.Duration // Time in night mode before the next probe, grows to prevent flip-flopping
+	luxAtProbe float64       // Lux from right before probing (night vision still on)
+	irLuxDelta float64       // Lux added by the IR lights
 }
 
 var instance *NightVision
@@ -90,18 +92,11 @@ func (n *NightVision) IsBrightnessSettling() bool {
 
 func (n *NightVision) loop() {
 	for range time.Tick(checkInterval) {
-		luma, err := record.Get().CaptureViewfinderFrame()
-		if err != nil {
-			if !errors.Is(err, record.ErrNoFrame) {
-				log.Printf("NightVision: Failed to capture frame: %v", err)
-			}
-			continue
-		}
-		n.update(meanBrightness(luma), record.Get().IsRecording(), time.Now())
+		n.update(record.Get().Lux(), record.Get().IsRecording(), time.Now())
 	}
 }
 
-func (n *NightVision) update(brightness float64, recording bool, now time.Time) {
+func (n *NightVision) update(lux float64, recording bool, now time.Time) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -112,7 +107,7 @@ func (n *NightVision) update(brightness float64, recording bool, now time.Time) 
 
 	switch n.state {
 	case stateDay:
-		if !n.sustained(brightness < darkThreshold) {
+		if !n.sustained(lux < darkThreshold) {
 			return
 		}
 		// Day mode that did not last means the probe misjudged the light
@@ -123,13 +118,19 @@ func (n *NightVision) update(brightness float64, recording bool, now time.Time) 
 		}
 		n.set(stateNight, now)
 	case stateNight:
-		// Start probing if brightness too high + not recording for sustained checks
-		if n.sustained(brightness >= brightThreshold && !recording) && now.Sub(n.changedAt) >= n.probeDelay {
+		n.irLuxDelta = min(n.irLuxDelta, lux) // Capped at lux (dayLux should not be negative)
+		dayLux := lux - n.irLuxDelta          // What day mode lux would be
+
+		// Start probing if bright enough for day mode + not recording for sustained checks
+		if n.sustained(dayLux >= max(brightThreshold, n.irLuxDelta*irLuxTolerance) && !recording) && now.Sub(n.changedAt) >= n.probeDelay {
+			n.luxAtProbe = lux
 			n.set(stateProbing, now)
 		}
 	case stateProbing:
+		n.irLuxDelta = max(n.luxAtProbe-lux, 0)
+
 		// Probing briefly disables night vision and checks if the image is sufficiently bright, if it is, it keeps it disabled
-		if brightness >= brightThreshold {
+		if lux >= brightThreshold {
 			n.set(stateDay, now)
 		} else {
 			n.backOff()
@@ -155,7 +156,7 @@ func (n *NightVision) backOff() {
 func (n *NightVision) set(s state, now time.Time) {
 	log.Printf("NightVision: Switching to %s", s)
 	write(lightsPath, s == stateNight)
-	write(filterPath, s == stateDay)
+	write(filterPath, s != stateNight)
 	n.state, n.changedAt, n.streak = s, now, 0
 }
 
@@ -168,12 +169,4 @@ func write(path string, level bool) {
 	if err := os.WriteFile(path, []byte(value), 0644); err != nil {
 		log.Printf("NightVision: Failed to write %s: %v", path, err)
 	}
-}
-
-func meanBrightness(luma []byte) float64 {
-	sum := 0
-	for _, v := range luma {
-		sum += int(v)
-	}
-	return float64(sum) / float64(len(luma))
 }

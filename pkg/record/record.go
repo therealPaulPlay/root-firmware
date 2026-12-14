@@ -1,6 +1,7 @@
 package record
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"io"
 	"log"
 	"math"
+	"os"
 	"os/exec"
 	"regexp"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -32,6 +35,7 @@ type Recorder struct {
 	videoCmd       *exec.Cmd
 	videoBroadcast *broadcast
 	videoSubCh     chan []byte
+	lux            atomic.Uint64
 	audioCmd       *exec.Cmd
 	audioBroadcast *broadcast
 	recording      bool
@@ -123,6 +127,10 @@ func Init() error {
 		}
 		go instance.muxWorker()
 
+		if err := instance.startLuxReader(); err != nil {
+			initErr = fmt.Errorf("failed to start camera metadata reader: %w", err)
+			return
+		}
 		if err := instance.startCamera(); err != nil {
 			initErr = fmt.Errorf("failed to start camera: %w", err)
 			return
@@ -188,6 +196,7 @@ func (r *Recorder) startCamera() error {
 		"--height", fmt.Sprintf("%d", globals.CameraHeight),
 		"-b", fmt.Sprintf("%d", globals.CameraBitrate),
 		"-g", fmt.Sprintf("%d", globals.CameraGOPSize),
+		"--metadata", globals.CameraMetadataPath, "--metadata-format", "txt",
 	}
 	if IsFlipEnabled() {
 		args = append(args, "--rotation", "180")
@@ -207,6 +216,29 @@ func (r *Recorder) startCamera() error {
 	go r.videoBroadcastLoop(stdout, cmd)
 	log.Println("Recorder: Camera (video broadcast) started")
 	return nil
+}
+
+// startLuxReader keeps the lux up to date from the camera metadata
+func (r *Recorder) startLuxReader() error {
+	syscall.Mkfifo(globals.CameraMetadataPath, 0600)
+	fifo, err := os.OpenFile(globals.CameraMetadataPath, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	go func() {
+		for scanner := bufio.NewScanner(fifo); scanner.Scan(); {
+			var lux float64
+			if n, _ := fmt.Sscanf(scanner.Text(), "Lux=%f", &lux); n == 1 {
+				r.lux.Store(math.Float64bits(lux))
+			}
+		}
+	}()
+	return nil
+}
+
+// Lux returns the camera's light level estimate (independent of exposure)
+func (r *Recorder) Lux() float64 {
+	return math.Float64frombits(r.lux.Load())
 }
 
 // restartCamera stops rpicam-vid and starts it again (needed for rpicam-vid argument changes)

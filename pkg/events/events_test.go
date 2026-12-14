@@ -505,3 +505,24 @@ func TestIsEventTypeEnabled(t *testing.T) {
 		t.Error("vehicle should not be enabled")
 	}
 }
+
+func TestIsEventTypeMuted(t *testing.T) {
+	cleanup := setupTestStorage(t)
+	defer cleanup()
+
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+
+	if IsEventTypeMuted(TypePerson) {
+		t.Error("person should not be muted by default")
+	}
+
+	config.Get().SetKey("eventDetectionMutedTypes", []string{TypePerson})
+	if !IsEventTypeMuted(TypePerson) {
+		t.Error("person should be muted")
+	}
+	if IsEventTypeMuted(TypeVehicle) {
+		t.Error("vehicle should not be muted")
+	}
+}

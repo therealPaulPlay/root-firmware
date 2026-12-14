@@ -79,5 +79,8 @@ var EventLogPath = FirmwareDataDir + "/events.cbor"
 // Replay protection state
 var ReplayStatePath = FirmwareDataDir + "/replay.cbor"
 
+// Rpicam metadata (named pipe)
+var CameraMetadataPath = "/tmp/camera-metadata"
+
 // RAUC update config
 const RAUCCompatible = "root-observer" // Must match system.conf and bundle manifest

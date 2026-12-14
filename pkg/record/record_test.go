@@ -1,11 +1,14 @@
 package record
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"root-firmware/pkg/config"
+	"root-firmware/pkg/globals"
 	"root-firmware/pkg/testutil"
 )
 
@@ -203,4 +206,23 @@ func TestSubscribeVideo_DoesNotHoldLockWhileWriting(t *testing.T) {
 		t.Fatal("SubscribeVideo did not finish")
 	}
 	r.UnsubscribeVideo()
+}
+
+func TestStartLuxReader(t *testing.T) {
+	original := globals.CameraMetadataPath
+	t.Cleanup(func() { globals.CameraMetadataPath = original })
+	globals.CameraMetadataPath = filepath.Join(t.TempDir(), "metadata")
+
+	r := &Recorder{}
+	if err := r.startLuxReader(); err != nil {
+		t.Fatalf("startLuxReader() error = %v", err)
+	}
+
+	// Two frames in the format of rpicam-vid
+	os.WriteFile(globals.CameraMetadataPath, []byte("ExposureTime=66000\nLux=4.250000\n\nLux=12.500000\nAnalogueGain=8.000000\n\n"), 0600)
+	for deadline := time.Now().Add(2 * time.Second); r.Lux() != 12.5; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Lux() = %v, want 12.5", r.Lux())
+		}
+	}
 }

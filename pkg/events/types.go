@@ -67,3 +67,21 @@ func GetEnabledEventTypes() []string {
 func IsEventTypeEnabled(eventType string) bool {
 	return slices.Contains(GetEnabledEventTypes(), eventType)
 }
+
+// GetMutedEventTypes returns the event types that don't trigger notifications (none by default)
+func GetMutedEventTypes() []string {
+	val, _ := config.Get().GetKey("eventDetectionMutedTypes")
+	items, _ := val.([]any)
+	types := make([]string, 0, len(items))
+	for _, item := range items {
+		if str, ok := item.(string); ok {
+			types = append(types, str)
+		}
+	}
+	return types
+}
+
+// IsEventTypeMuted checks if event type should not trigger notifications
+func IsEventTypeMuted(eventType string) bool {
+	return slices.Contains(GetMutedEventTypes(), eventType)
+}

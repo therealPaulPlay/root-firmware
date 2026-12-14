@@ -29,38 +29,39 @@ import (
 
 // Message type constants
 const (
-	MsgGetDevices               = "getDevices"
-	MsgRemoveDevice             = "removeDevice"
-	MsgGetEvents                = "getEvents"
-	MsgSetEventDeletion         = "setEventDeletion"
-	MsgGetRecording             = "getRecording"
-	MsgFileChunk                = "fileChunk"
-	MsgGetThumbnail             = "getThumbnail"
-	MsgStartStream              = "startStream"
-	MsgContinueStream           = "continueStream"
-	MsgStreamVideoChunk         = "streamVideoChunk"
-	MsgStreamAudioChunk         = "streamAudioChunk"
-	MsgGetMicrophone            = "getMicrophone"
-	MsgSetMicrophone            = "setMicrophone"
-	MsgGetRecordingSound        = "getRecordingSound"
-	MsgSetRecordingSound        = "setRecordingSound"
-	MsgGetCameraFlip            = "getCameraFlip"
-	MsgSetCameraFlip            = "setCameraFlip"
-	MsgGetHealth                = "getHealth"
-	MsgTestConnectionSpeed      = "testConnectionSpeed"
-	MsgConnectionSpeedResult    = "connectionSpeedResult"
-	MsgStartUpdate              = "startUpdate"
-	MsgRestart                  = "restart"
-	MsgReset                    = "reset"
-	MsgGetEventDetectionConfig  = "getEventDetectionConfig"
-	MsgSetEventDetectionEnabled = "setEventDetectionEnabled"
-	MsgSetEventDetectionTypes   = "setEventDetectionTypes"
-	MsgSetProductAlias          = "setProductAlias"
-	MsgGetUpdateStatus          = "getUpdateStatus"
-	MsgSetVersionDev            = "setVersionDev"
-	MsgGetNotifications         = "getNotifications"
-	MsgSetNotifications         = "setNotifications"
-	MsgSetNotificationCooldown  = "setNotificationCooldown"
+	MsgGetDevices                  = "getDevices"
+	MsgRemoveDevice                = "removeDevice"
+	MsgGetEvents                   = "getEvents"
+	MsgSetEventDeletion            = "setEventDeletion"
+	MsgGetRecording                = "getRecording"
+	MsgFileChunk                   = "fileChunk"
+	MsgGetThumbnail                = "getThumbnail"
+	MsgStartStream                 = "startStream"
+	MsgContinueStream              = "continueStream"
+	MsgStreamVideoChunk            = "streamVideoChunk"
+	MsgStreamAudioChunk            = "streamAudioChunk"
+	MsgGetMicrophone               = "getMicrophone"
+	MsgSetMicrophone               = "setMicrophone"
+	MsgGetRecordingSound           = "getRecordingSound"
+	MsgSetRecordingSound           = "setRecordingSound"
+	MsgGetCameraFlip               = "getCameraFlip"
+	MsgSetCameraFlip               = "setCameraFlip"
+	MsgGetHealth                   = "getHealth"
+	MsgTestConnectionSpeed         = "testConnectionSpeed"
+	MsgConnectionSpeedResult       = "connectionSpeedResult"
+	MsgStartUpdate                 = "startUpdate"
+	MsgRestart                     = "restart"
+	MsgReset                       = "reset"
+	MsgGetEventDetectionConfig     = "getEventDetectionConfig"
+	MsgSetEventDetectionEnabled    = "setEventDetectionEnabled"
+	MsgSetEventDetectionTypes      = "setEventDetectionTypes"
+	MsgSetMutedEventDetectionTypes = "setMutedEventDetectionTypes"
+	MsgSetProductAlias             = "setProductAlias"
+	MsgGetUpdateStatus             = "getUpdateStatus"
+	MsgSetVersionDev               = "setVersionDev"
+	MsgGetNotifications            = "getNotifications"
+	MsgSetNotifications            = "setNotifications"
+	MsgSetNotificationCooldown     = "setNotificationCooldown"
 )
 
 // successReply returns a {success: true, ...fields} payload
@@ -101,6 +102,7 @@ func registerHandlers(s *rootproto.Server) {
 	s.OnRequest(MsgGetEventDetectionConfig, handleGetEventDetectionConfig)
 	s.OnRequest(MsgSetEventDetectionEnabled, handleSetEventDetectionEnabled)
 	s.OnRequest(MsgSetEventDetectionTypes, handleSetEventDetectionTypes)
+	s.OnRequest(MsgSetMutedEventDetectionTypes, handleSetMutedEventDetectionTypes)
 
 	s.OnRequest(MsgGetNotifications, handleGetNotifications)
 	s.OnRequest(MsgSetNotifications, handleSetNotifications)
@@ -469,9 +471,10 @@ func handleReset(clientID string, payload []byte, respond rootproto.RespondFn) a
 
 func handleGetEventDetectionConfig(clientID string, payload []byte, respond rootproto.RespondFn) any {
 	return successReply(map[string]any{
-		"enabled":             events.IsEventDetectionEnabled(),
-		"enabledTypes":        events.GetEnabledEventTypes(),
-		"availableEventTypes": events.AvailableEventTypes,
+		"enabled":        events.IsEventDetectionEnabled(),
+		"enabledTypes":   events.GetEnabledEventTypes(),
+		"mutedTypes":     events.GetMutedEventTypes(),
+		"availableTypes": events.AvailableEventTypes,
 	})
 }
 
@@ -502,6 +505,22 @@ func handleSetEventDetectionTypes(clientID string, payload []byte, respond rootp
 		return errorReply(err.Error())
 	}
 	return successReply(map[string]any{"enabledTypes": req.EnabledTypes})
+}
+
+func handleSetMutedEventDetectionTypes(clientID string, payload []byte, respond rootproto.RespondFn) any {
+	var req struct {
+		MutedTypes []string `cbor:"mutedTypes"`
+	}
+	if err := cbor.Unmarshal(payload, &req); err != nil {
+		return errorReply("Invalid payload")
+	}
+	for i := range req.MutedTypes {
+		req.MutedTypes[i] = strings.ToLower(req.MutedTypes[i])
+	}
+	if err := config.Get().SetKey("eventDetectionMutedTypes", req.MutedTypes); err != nil {
+		return errorReply(err.Error())
+	}
+	return successReply(map[string]any{"mutedTypes": req.MutedTypes})
 }
 
 func handleSetVersionDev(clientID string, payload []byte, respond rootproto.RespondFn) any {
