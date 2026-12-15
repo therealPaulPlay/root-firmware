@@ -177,11 +177,13 @@ func getMicDevice() (device string, i2s bool) {
 		return "", false
 	}
 
-	matches := regexp.MustCompile(`card (\d+): (\S+).*device (\d+):`).FindSubmatch(output)
-	if matches == nil {
-		return "", false
+	for _, match := range regexp.MustCompile(`card (\d+): (\S+).*device (\d+):`).FindAllSubmatch(output, -1) {
+		device, i2s = fmt.Sprintf("plughw:%s,%s", match[1], match[3]), string(match[2]) == i2sMicCard
+		if !i2s {
+			break // Prefer USB over I2S (I2S soundcard is always listed, but outputs silence if mic missing)
+		}
 	}
-	return fmt.Sprintf("plughw:%s,%s", matches[1], matches[3]), string(matches[2]) == i2sMicCard
+	return device, i2s
 }
 
 func (r *Recorder) startCamera() error {
@@ -381,7 +383,7 @@ func (r *Recorder) startMicrophone() error {
 
 	r.audioCmd = cmd
 	go r.audioBroadcastLoop(stdout, i2s)
-	log.Println("Recorder: Microphone (audio broadcast) started")
+	log.Printf("Recorder: Microphone (audio broadcast) started on %s (I2S: %t)", micDevice, i2s)
 	return nil
 }
 
