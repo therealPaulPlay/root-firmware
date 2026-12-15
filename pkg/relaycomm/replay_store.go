@@ -4,7 +4,7 @@ import (
 	"os"
 	"sync"
 
-	rootproto "github.com/therealPaulPlay/root-e2ee-protocol/go-server"
+	rootproto "github.com/rootprivacy/root-e2ee-protocol/go-server"
 
 	"root-firmware/pkg/fsutil"
 	"root-firmware/pkg/globals"

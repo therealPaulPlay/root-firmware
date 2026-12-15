@@ -14,7 +14,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/go-ble/ble"
 	"github.com/go-ble/ble/linux"
-	rootproto "github.com/therealPaulPlay/root-e2ee-protocol/go-server"
+	rootproto "github.com/rootprivacy/root-e2ee-protocol/go-server"
 
 	"root-firmware/pkg/config"
 	"root-firmware/pkg/devices"

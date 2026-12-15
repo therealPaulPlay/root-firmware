@@ -12,8 +12,8 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/gunter-q12/resample v1.0.0
 	github.com/makiuchi-d/gozxing v0.1.1
+	github.com/rootprivacy/root-e2ee-protocol/go-server v0.5.2
 	github.com/shirou/gopsutil/v3 v3.24.5
-	github.com/therealPaulPlay/root-e2ee-protocol/go-server v0.5.1
 	github.com/y9o/go-openh264 v0.2.0
 	github.com/yalue/onnxruntime_go v1.24.0
 	golang.org/x/image v0.35.0

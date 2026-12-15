@@ -11,7 +11,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/gofrs/uuid"
 
-	rootproto "github.com/therealPaulPlay/root-e2ee-protocol/go-server"
+	rootproto "github.com/rootprivacy/root-e2ee-protocol/go-server"
 
 	"root-firmware/pkg/fsutil"
 	"root-firmware/pkg/globals"

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	rootproto "github.com/therealPaulPlay/root-e2ee-protocol/go-server"
+	rootproto "github.com/rootprivacy/root-e2ee-protocol/go-server"
 
 	"root-firmware/pkg/config"
 	"root-firmware/pkg/globals"
