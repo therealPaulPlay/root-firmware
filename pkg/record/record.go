@@ -608,11 +608,15 @@ func (r *Recorder) SetMicrophoneEnabled(enabled bool) error {
 	return nil
 }
 
+func (r *Recorder) HasMicrophone() bool {
+	return r.audioCmd != nil
+}
+
 func (r *Recorder) SubscribeAudio() (chan []byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.audioCmd == nil {
+	if !r.HasMicrophone() {
 		return nil, fmt.Errorf("microphone not available")
 	}
 

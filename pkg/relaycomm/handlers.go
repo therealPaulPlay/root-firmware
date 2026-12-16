@@ -293,7 +293,7 @@ func handleContinueStream(clientID string, payload []byte, respond rootproto.Res
 }
 
 func handleGetMicrophone(clientID string, payload []byte, respond rootproto.RespondFn) any {
-	return successReply(map[string]any{"enabled": record.IsMicEnabled()})
+	return successReply(map[string]any{"enabled": record.IsMicEnabled(), "available": record.Get().HasMicrophone()})
 }
 
 func handleSetMicrophone(clientID string, payload []byte, respond rootproto.RespondFn) any {
