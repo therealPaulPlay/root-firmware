@@ -72,7 +72,13 @@ systemctl disable dpkg-db-backup.timer || true
 systemctl mask systemd-growfs-root.service || true
 systemctl mask rpi-resize.service || true
 systemctl mask rpi-resize-swap-file.service || true
+systemctl mask alsa-restore.service || true
+systemctl mask alsa-state.service || true
 EOF
+
+# Disable ALSA mixer level restore which would race the firmware's mic volume set
+install -d "${ROOTFS_DIR}/etc/udev/rules.d"
+ln -sf /dev/null "${ROOTFS_DIR}/etc/udev/rules.d/90-alsa-restore.rules"
 
 # Configure NetworkManager to have WiFi radio enabled by default
 install -d "${ROOTFS_DIR}/var/lib/NetworkManager"

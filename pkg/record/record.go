@@ -169,21 +169,21 @@ func IsFlipEnabled() bool {
 	return ok && b
 }
 
-// getMicDevice returns the plughw device string for the first available microphone, or empty string if none
-func getMicDevice() (device string, i2s bool) {
+// getMicDevice returns the card number and plughw device string for the first available microphone, or empty strings if none
+func getMicDevice() (card string, device string, i2s bool) {
 	output, err := exec.Command("arecord", "-l").CombinedOutput()
 	if err != nil {
 		log.Printf("Recorder: Error getting microphone (arecord failed): %v", err)
-		return "", false
+		return "", "", false
 	}
 
 	for _, match := range regexp.MustCompile(`card (\d+): (\S+).*device (\d+):`).FindAllSubmatch(output, -1) {
-		device, i2s = fmt.Sprintf("plughw:%s,%s", match[1], match[3]), string(match[2]) == i2sMicCard
+		card, device, i2s = string(match[1]), fmt.Sprintf("plughw:%s,%s", match[1], match[3]), string(match[2]) == i2sMicCard
 		if !i2s {
 			break // Prefer USB over I2S (I2S soundcard is always listed, but outputs silence if mic missing)
 		}
 	}
-	return device, i2s
+	return card, device, i2s
 }
 
 func (r *Recorder) startCamera() error {
@@ -348,7 +348,7 @@ func (r *Recorder) videoWatchdog() {
 }
 
 func (r *Recorder) startMicrophone() error {
-	micDevice, i2s := getMicDevice()
+	micCard, micDevice, i2s := getMicDevice()
 	if micDevice == "" {
 		return fmt.Errorf("no microphone available")
 	}
@@ -361,7 +361,10 @@ func (r *Recorder) startMicrophone() error {
 	} else {
 		// USB mic, 16 bit mono capture
 		format, channels = "S16_LE", globals.AudioChannels
-		exec.Command("amixer", "-D", micDevice, "sset", "Mic", "100%").Run() // Apply 2x volume gain
+		// Max out the mic capture volume
+		if output, err := exec.Command("amixer", "-c", micCard, "sset", "Mic", "100%").CombinedOutput(); err != nil {
+			log.Printf("Recorder: Failed to set mic volume: %v (%s)", err, bytes.TrimSpace(output))
+		}
 	}
 
 	cmd := exec.Command("arecord",
