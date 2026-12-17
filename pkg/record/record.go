@@ -402,9 +402,9 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 		if err == nil {
 			data := readBuffer[:n]
 			if i2s {
-				data = s32StereoToS16MonoWithGain(data, 4) // i2s outputs stereo data, convert to mono (4 gain bits = 16x volume)
-				suppressor.applyToS16Mono(data)
+				data = s32StereoToS16MonoWithGain(data, 4) // Convert stereo data output by I2S to mono (4 gain bits = 16x volume)
 			}
+			suppressor.applyToS16Mono(data)
 			chunkBuffer = append(chunkBuffer, data...)
 			if len(chunkBuffer) >= globals.AudioChunkSize {
 				r.audioRing.push(chunkBuffer)
