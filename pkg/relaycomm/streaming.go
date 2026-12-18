@@ -167,8 +167,8 @@ func videoSendLoop(s *stream) {
 					defer streams.mu.Unlock()
 					// Still this client's current stream (race condition)
 					if streams.video[s.clientID] == s {
-						streams.stopVideoLocked(s.clientID, "WebSocket overwhelmed", false)
-						streams.stopAudioLocked(s.clientID, "WebSocket overwhelmed", false)
+						streams.stopVideoLocked(s.clientID, "Init segment dropped", false)
+						streams.stopAudioLocked(s.clientID, "Init segment dropped", false)
 					}
 				}()
 				return
