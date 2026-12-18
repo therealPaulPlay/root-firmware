@@ -182,6 +182,7 @@ func (r *RelayComm) run(relayDomain string) {
 		for len(r.lowPrioSendChan) > 0 {
 			<-r.lowPrioSendChan
 		}
+		r.dynamicStreamQuality.resetBacklog()
 		if updater.MarkRelayConnected() {
 			go updater.Get().CheckForUpdates()
 		}
@@ -263,13 +264,18 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 		return true
 	}
 
-	// Main loop: always drain highPrioSendChan before lowPrioSendChan
+	// Close socket on stop
+	go func(stopChan chan struct{}) {
+		select {
+		case <-stopChan:
+			conn.Close()
+		case <-readDone:
+		}
+	}(r.stopChan)
+
+	// Main socket write loop
 	for {
 		select {
-		case <-r.stopChan:
-			conn.Close()
-			<-readDone
-			return
 		case <-readDone:
 			return
 		case bytes := <-r.highPrioSendChan:
@@ -296,7 +302,7 @@ func dialRelay(network, addr string) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: dialTimeout, Control: func(_, _ string, conn syscall.RawConn) error {
 		var err error
 		controlErr := conn.Control(func(fd uintptr) {
-			// Decrease unsent buffer size (default is 4MiB) to make congestion visible faster
+			// Decrease unsent buffer size (by default only capped by the 4MiB send buffer) to make congestion visible faster
 			if err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, 16*1024); err != nil { // https://blog.cloudflare.com/http-2-prioritization-with-nginx/
 				return
 			}

@@ -32,7 +32,7 @@ var streams = &streamManager{
 	audio: make(map[string]*stream),
 }
 
-var activeStreamViewerCount atomic.Int32
+var activeVideoStreamCount atomic.Int32
 var activeAudioStreamCount atomic.Int32
 
 func init() {
@@ -66,13 +66,6 @@ func (w *videoStreamWriter) Write(segment []byte) (int, error) {
 	}
 	if w.initSegment == nil {
 		w.initSegment = out // The init segment is cached to provide it to late-joiners (essential for playback)
-	} else {
-		out = reduceVideoFragmentSize(out)
-
-		// GOP dropped (due to the reduction)
-		if out == nil {
-			return len(segment), nil
-		}
 	}
 
 	// Send the fMP4 segment to all viewers
@@ -98,13 +91,13 @@ func (sm *streamManager) stopVideoLocked(deviceID, errorMsg string, restart bool
 		return
 	}
 	delete(sm.video, deviceID)
-	activeStreamViewerCount.Add(-1)
+	activeVideoStreamCount.Add(-1)
 	stopStream(s)
 	if errorMsg != "" {
 		pushStreamError(s.clientID, s.msgType, errorMsg, restart)
 	}
 	// Last viewer left, release the shared video subscription
-	if len(sm.video) == 0 {
+	if activeVideoStreamCount.Load() == 0 {
 		log.Printf("RelayComm: Last viewer left, releasing video subscription")
 		record.Get().UnsubscribeVideo()
 		sm.videoWriter = nil
@@ -156,7 +149,7 @@ func sendLoop(s *stream, chunkPayload func(chunk []byte) map[string]any) {
 			payload := chunkPayload(data)
 			payload["success"] = true
 			payload["chunkIndex"] = chunkIndex
-			payload["slowConnection"] = Get().dynamicStreamQuality.isConnInsufficientForFullQuality() && activeFileTransfersCount.Load() == 0 // Stream is throttled + no file transfers running
+			payload["slowConnection"] = Get().dynamicStreamQuality.isConnInsufficientForFullQuality() && activeFileTransferCount.Load() == 0 // Stream is throttled + no file transfers running
 			if err := Get().server.Push(s.clientID, s.msgType, payload, Get().enqueueLowPrio); err != nil {
 				if chunkIndex == 0 {
 					log.Printf("RelayComm: Failed to send init segment for %s: %v", s.clientID, err)
@@ -197,14 +190,14 @@ func StartStreamForClient(clientID string) {
 
 func (sm *streamManager) startVideoLocked(clientID string) bool {
 	sm.stopVideoLocked(clientID, "", false) // Stop any existing stream for this client if active
-	if len(sm.video) >= globals.MaxConcurrentStreams {
+	if activeVideoStreamCount.Load() >= globals.MaxConcurrentStreams {
 		sm.evictOldest()
 	}
 
 	// First viewer starts the video subscription
 	if sm.videoWriter == nil {
 		w := &videoStreamWriter{streamManager: sm}
-		if err := record.Get().SubscribeVideo(w); err != nil {
+		if err := record.Get().SubscribeVideo(w, new(videoStreamSendBudget).calcRetainedVideoFrames); err != nil {
 			log.Printf("RelayComm: Failed to start video stream: %v", err)
 			return false
 		}
@@ -218,11 +211,11 @@ func (sm *streamManager) startVideoLocked(clientID string) bool {
 	}
 	s.wg.Add(1)
 	sm.video[clientID] = s
-	activeStreamViewerCount.Add(1)
+	activeVideoStreamCount.Add(1)
 	go sendLoop(s, func(segment []byte) map[string]any {
 		return map[string]any{"chunk": segment}
 	})
-	log.Printf("RelayComm: Started video stream for device %s (viewers: %d)", clientID, len(sm.video))
+	log.Printf("RelayComm: Started video stream for device %s (viewers: %d)", clientID, activeVideoStreamCount.Load())
 	return true
 }
 

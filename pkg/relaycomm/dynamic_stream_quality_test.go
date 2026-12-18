@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Eyevinn/mp4ff/mp4"
-
 	"root-firmware/pkg/globals"
 )
 
@@ -30,13 +28,16 @@ func TestDynamicStreamQualityCutsAndRecovers(t *testing.T) {
 	if !q.isCongested || q.congestedStreamBps > 1_500_000 {
 		t.Fatalf("expected an estimate below 1.5 Mbit/s after a second of backlog, got %.2f Mbit/s", q.congestedStreamBps/1e6)
 	}
+	if q.trackWebSocketWrite(0, false, now.Add(time.Second)); q.lastCongestedAt != now.Add(time.Second) {
+		t.Errorf("bps grows while the backlog lasts")
+	}
 
 	q.lastCongestedAt = time.Now().Add(-8 * time.Second)
 	if q.isConnInsufficientForFullQuality() {
 		t.Errorf("expected full quality 8s after the congestion, got %.2f Mbit/s", q.bpsPerStreamViewer()/1e6)
 	}
-	activeStreamViewerCount.Store(2)
-	defer activeStreamViewerCount.Store(0)
+	activeVideoStreamCount.Store(2)
+	defer activeVideoStreamCount.Store(0)
 	if !q.isConnInsufficientForFullQuality() {
 		t.Errorf("expected two viewers to split the estimate below full quality, got %.2f Mbit/s each", q.bpsPerStreamViewer()/1e6)
 	}
@@ -54,51 +55,25 @@ func TestVideoGetsBandwidthAudioLeaves(t *testing.T) {
 	}
 }
 
-func TestVideoFramesWithinBandwidth(t *testing.T) {
-	gop := []mp4.Sample{{Size: 60000}, {Size: 15000}, {Size: 15000}, {Size: 15000}, {Size: 15000}}
+func TestCalcRetainedVideoFrames(t *testing.T) {
+	defer func(previous *RelayComm) { instance = previous }(instance)
+	gop := []int{60000, 15000, 15000, 15000, 15000}
 
 	for videoBps, want := range map[float64]string{
 		globals.CameraBitsPerSecond: "[5/5 5/5 5/5 5/5]",   // Everything fits
-		2_160_000:                   "[3/5 3/5 3/5 3/5]",   // Three quarters of the GOP's 2.88 Mbit/s
-		500_000:                     "[1/10 0/0 1/10 0/0]", // Less than the keyframes need: each one replaces the next GOP
+		2_200_000:                   "[3/5 3/5 3/5 3/5]",   // Keyframe and two P-frames fit
+		500_000:                     "[1/15 0/0 0/0 1/15]", // Each keyframe takes three GOPs to send
 	} {
-		q := congestedDynamicStreamQuality(videoBps)
-		var keptOfShown []string
+		instance = &RelayComm{dynamicStreamQuality: congestedDynamicStreamQuality(videoBps)}
+		var b videoStreamSendBudget
+		var retainedOfPlayback []string
 		for range 4 {
-			keepCount, shownFrameCount := q.videoFramesWithinBandwidth(gop)
-			keptOfShown = append(keptOfShown, fmt.Sprintf("%d/%d", keepCount, shownFrameCount))
+			retainedFrameCount, playbackDurationInFrames := b.calcRetainedVideoFrames(gop)
+			retainedOfPlayback = append(retainedOfPlayback, fmt.Sprintf("%d/%d", retainedFrameCount, playbackDurationInFrames))
 		}
-		if got := fmt.Sprint(keptOfShown); got != want {
-			t.Errorf("%.2f Mbit/s: kept/shown frames %s, want %s", videoBps/1e6, got, want)
+		if got := fmt.Sprint(retainedOfPlayback); got != want {
+			t.Errorf("%.2f Mbit/s: retained frames/playback duration in frames %s, want %s", videoBps/1e6, got, want)
 		}
-	}
-}
-
-func TestReduceVideoFragmentSize(t *testing.T) {
-	defer func(previous *RelayComm) { instance = previous }(instance)
-	instance = &RelayComm{} // Not congested
-	frag, _ := mp4.CreateFragment(1, 1)
-	for i, size := range []int{60000, 15000, 15000, 15000, 15000} {
-		frag.AddFullSample(mp4.FullSample{Sample: mp4.NewSample(0, 6000, uint32(size), 0), DecodeTime: uint64(i * 6000), Data: bytes.Repeat([]byte{byte(i)}, size)})
-	}
-	var fragment bytes.Buffer
-	frag.Encode(&fragment)
-
-	if reduced := reduceVideoFragmentSize(fragment.Bytes()); &reduced[0] != &fragment.Bytes()[0] {
-		t.Errorf("full quality fragment got re-encoded")
-	}
-
-	instance.dynamicStreamQuality = congestedDynamicStreamQuality(2_160_000)
-	file, err := mp4.DecodeFile(bytes.NewReader(reduceVideoFragmentSize(fragment.Bytes())))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reduced := file.Segments[0].Fragments[0]
-	if frames := reduced.Moof.Traf.Trun.Samples; len(frames) != 3 || frames[2].Dur != 3*6000 {
-		t.Errorf("kept %d frames, want 3 with the last one shown for 3 frame durations", len(frames))
-	}
-	if !bytes.Equal(reduced.Mdat.Data, frag.Mdat.Data[:90000]) {
-		t.Errorf("reduced fragment doesn't hold the first three frames")
 	}
 }
 

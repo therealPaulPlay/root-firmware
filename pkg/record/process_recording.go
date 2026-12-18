@@ -56,7 +56,7 @@ func muxVideo(entries []lookbackEntry, outputPath string, duration float64) erro
 	}
 	defer f.Close()
 
-	muxer := newFMP4Muxer(f)
+	muxer := newFMP4Muxer(f, nil)
 	totalBytes := 0
 	for _, e := range entries {
 		totalBytes += len(e.data)

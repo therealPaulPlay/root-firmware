@@ -35,14 +35,14 @@ func decryptFileToReader(filePath string, key []byte) (io.Reader, int64, error) 
 	return bytes.NewReader(plaintext), int64(len(plaintext)), nil
 }
 
-var activeFileTransfersCount atomic.Int32
+var activeFileTransferCount atomic.Int32
 
 // SendFileInChunksAsync reads a file and pushes it to the client in chunks
 func SendFileInChunksAsync(clientID, filePath, fileType string, metadata map[string]any, onComplete func()) {
-	activeFileTransfersCount.Add(1)
+	activeFileTransferCount.Add(1)
 	go func() {
 		// Chunks are still queued when this returns, a barely fast-enough connection roughly takes recording's length in seconds to send it
-		defer time.AfterFunc(globals.MaxRecordDuration, func() { activeFileTransfersCount.Add(-1) })
+		defer time.AfterFunc(globals.MaxRecordDuration, func() { activeFileTransferCount.Add(-1) })
 		const chunkSize = 1 * 1024 * 1024                 // 1 MiB chunks
 		const delayBetweenChunks = 250 * time.Millisecond // 4/s rate limit = ~4 MiB/sec throughput
 

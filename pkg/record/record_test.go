@@ -177,7 +177,7 @@ func TestSubscribeVideo_DoesNotHoldLockWhileWriting(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		defer close(subscribed)
-		if err := r.SubscribeVideo(writer); err != nil {
+		if err := r.SubscribeVideo(writer, nil); err != nil {
 			t.Errorf("SubscribeVideo() error = %v", err)
 		}
 	}()

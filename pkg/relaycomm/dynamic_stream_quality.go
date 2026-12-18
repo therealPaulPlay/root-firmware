@@ -1,15 +1,12 @@
 package relaycomm
 
 import (
-	"bytes"
 	"encoding/binary"
 	"log"
 	"math"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/Eyevinn/mp4ff/mp4"
 
 	"root-firmware/pkg/globals"
 )
@@ -31,13 +28,13 @@ type dynamicStreamQuality struct {
 	congestedStreamBps float64 // The bps the stream gets cut to
 	lastCongestedAt    time.Time
 
-	backlogStartedAt       time.Time // Zero while lowPrioSendChan flows well
-	bytesSentDuringBacklog int
-
-	bytesAvailableForVideoStream float64 // Negative while the next GOP is skipped
+	backlogStartedAt      time.Time // Zero while lowPrioSendChan flows well
+	bitsSentDuringBacklog int
 }
 
-// trackWebSocketWrite cuts the stream's bps when the low priority send queue hasn't emptied for a second
+// WebSocket measurements ----------------------------------------------------------------------------
+
+// trackWebSocketWrite cuts the stream's bps while the low priority send queue hasn't emptied for a second
 func (q *dynamicStreamQuality) trackWebSocketWrite(byteCount int, isLowPrioSendQueueEmpty bool, now time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -46,24 +43,34 @@ func (q *dynamicStreamQuality) trackWebSocketWrite(byteCount int, isLowPrioSendQ
 		return
 	}
 	if q.backlogStartedAt.IsZero() {
-		q.backlogStartedAt, q.bytesSentDuringBacklog = now, 0
+		q.backlogStartedAt, q.bitsSentDuringBacklog = now, 0
 	}
 
-	// Estimate the bitrate from what got through after a second of backlog
+	// Keep the allowed bits per second below what gets through until the backlog is sent
 	if backlogDuration := now.Sub(q.backlogStartedAt); backlogDuration >= time.Second {
-		deliveredBps := float64(q.bytesSentDuringBacklog*8) / backlogDuration.Seconds()
+		deliveredBps := float64(q.bitsSentDuringBacklog) / backlogDuration.Seconds()
+		if !q.isCongested {
+			log.Println("RelayComm: Reducing stream quality due to insufficient connection bandwidth")
+		}
 		q.isCongested, q.congestedStreamBps, q.lastCongestedAt = true, bandwidthFractionCongestedStream*deliveredBps, now
-		q.backlogStartedAt, q.bytesSentDuringBacklog = now, 0
-		log.Printf("RelayComm: Connection congested, upload is estimated at %.2f Mbit/s", deliveredBps/1e6)
 	}
-	q.bytesSentDuringBacklog += byteCount
+	q.bitsSentDuringBacklog += 8 * byteCount
 }
+
+// resetBacklog clears the backlog on relay reconnect (since ws.go clears it)
+func (q *dynamicStreamQuality) resetBacklog() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.backlogStartedAt = time.Time{}
+}
+
+// Bandwidth estimation ---------------------------------------------------------------------
 
 // bpsPerStreamViewer returns each stream viewer's share of the estimated connection bandwidth
 func (q *dynamicStreamQuality) bpsPerStreamViewer() float64 {
 	const minBpsPerStreamViewer = minStreamAudioSampleRate * globals.AudioBitsPerSample // Lowest audio quality
 	const maxEstimatedBps = globals.MaxConcurrentStreams * fullQualityStreamBps         // Every stream viewer at full quality
-	streamViewerCount := float64(max(1, activeStreamViewerCount.Load()))
+	streamViewerCount := float64(max(1, activeVideoStreamCount.Load()))
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if !q.isCongested {
@@ -74,7 +81,7 @@ func (q *dynamicStreamQuality) bpsPerStreamViewer() float64 {
 	estimatedBps := max(minBpsPerStreamViewer*streamViewerCount, q.congestedStreamBps) * math.Exp2(time.Since(q.lastCongestedAt).Seconds()/bpsDoublingTimeAfterCongestion.Seconds())
 	if estimatedBps >= maxEstimatedBps {
 		q.isCongested = false
-		log.Println("RelayComm: Connection recovered")
+		log.Println("RelayComm: Connection bandwidth recovered, full stream quality restored")
 	}
 	return min(maxEstimatedBps, estimatedBps) / streamViewerCount
 }
@@ -88,8 +95,6 @@ func (q *dynamicStreamQuality) isConnInsufficientForFullQuality() bool {
 	return q.bpsPerStreamViewer() < fullQualityBps
 }
 
-// Stream quality adjustment -------------------------------------------------------------------
-
 // availableVideoBpsPerStreamViewer returns what's left of each stream viewer's bandwidth after audio
 func (q *dynamicStreamQuality) availableVideoBpsPerStreamViewer() float64 {
 	bps := q.bpsPerStreamViewer()
@@ -99,64 +104,38 @@ func (q *dynamicStreamQuality) availableVideoBpsPerStreamViewer() float64 {
 	return bps - float64(maxAudioSampleRateWithinBandwidth(bps)*globals.AudioBitsPerSample)
 }
 
-// videoFramesWithinBandwidth returns how many leading frames of a GOP the connection allows + for how many frame durations they are shown
-func (q *dynamicStreamQuality) videoFramesWithinBandwidth(frames []mp4.Sample) (keepCount, shownFrameCount int) {
-	gopSeconds := float64(len(frames)) / globals.CameraFramesPerSecond
-	gopBytes := q.availableVideoBpsPerStreamViewer() / 8 * gopSeconds
-	q.mu.Lock()
-	defer q.mu.Unlock()
+// Stream quality adjustments -------------------------------------------------------------------
 
-	// Skip this GOP, its bytes were already spent on the previous keyframe
-	if q.bytesAvailableForVideoStream < 0 {
-		q.bytesAvailableForVideoStream += gopBytes
-		return 0, 0
-	}
-
-	// Keep this keyframe, and subsequent frames while they fit
-	availableBytes := min(q.bytesAvailableForVideoStream+gopBytes, 2*gopBytes)
-	for keepCount < len(frames) && (keepCount == 0 || float64(frames[keepCount].Size) <= availableBytes) {
-		availableBytes -= float64(frames[keepCount].Size)
-		keepCount++
-	}
-
-	q.bytesAvailableForVideoStream = max(availableBytes, -gopBytes) // Spend at most the next GOP's bytes
-
-	// Keyframe exceeds the available bytes
-	if availableBytes < 0 {
-		return keepCount, 2 * len(frames) // Stretch the keyframe over two GOPs, as the next one is skipped
-	}
-	return keepCount, len(frames)
+// Video upload budget in frame intervals (1 interval = 1 / camera FPS)
+type videoStreamSendBudget struct {
+	availableFrameIntervals float64
 }
 
-// reduceVideoFragmentSize drops the GOP fragment or its trailing frames when they exceed the bandwidth
-func reduceVideoFragmentSize(fragment []byte) []byte {
-	q := &Get().dynamicStreamQuality
-	if q.availableVideoBpsPerStreamViewer() >= fullQualityVideoBps {
-		return fragment // Full quality, skips the expensive decode and encode
+// calcRetainedVideoFrames returns how many frames of a GOP fit the upload budget
+func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retainedFrameCount, playbackDurationInFrames int) {
+	if b.availableFrameIntervals < 0 {
+		b.availableFrameIntervals += globals.CameraGOPSize
+		return 0, 0 // GOP skipped
 	}
-	file, err := mp4.DecodeFile(bytes.NewReader(fragment))
-	if err != nil {
-		log.Printf("RelayComm: Failed to decode video fragment: %v", err)
-		return fragment
+	availableVideoBps := Get().dynamicStreamQuality.availableVideoBpsPerStreamViewer()
+	if availableVideoBps >= fullQualityVideoBps {
+		return len(frameSizes), len(frameSizes) // Full quality
 	}
-	frag := file.Segments[0].Fragments[0]
-	trun := frag.Moof.Traf.Trun
-	keepCount, shownFrameCount := q.videoFramesWithinBandwidth(trun.Samples)
-	if keepCount == 0 {
-		return nil // GOP skipped
+	frameIntervalsPerByte := 8 * globals.CameraFramesPerSecond / availableVideoBps
+	availableFrameIntervals := min(b.availableFrameIntervals, float64(len(frameSizes))) + float64(len(frameSizes)) // Saves up at most one GOP
+
+	if float64(frameSizes[0])*frameIntervalsPerByte > availableFrameIntervals+bpsDoublingTimeAfterCongestion.Seconds()*globals.CameraFramesPerSecond {
+		return 0, 0 // Skip keyframes that can't fit within bpsDoublingTimeAfterCongestion
 	}
-	if keepCount == len(trun.Samples) && shownFrameCount == keepCount {
-		return fragment // All frames fit
+
+	// Keep the keyframe, and subsequent frames while they fit
+	for retainedFrameCount < len(frameSizes) && (retainedFrameCount == 0 || float64(frameSizes[retainedFrameCount])*frameIntervalsPerByte <= availableFrameIntervals) {
+		availableFrameIntervals -= float64(frameSizes[retainedFrameCount]) * frameIntervalsPerByte
+		retainedFrameCount++
 	}
-	trun.Samples = trun.Samples[:keepCount]
-	trun.Samples[keepCount-1].Dur *= uint32(shownFrameCount - keepCount + 1)
-	frag.Mdat.Data = frag.Mdat.Data[:trun.SizeOfData()]
-	var reduced bytes.Buffer
-	if err := frag.Encode(&reduced); err != nil {
-		log.Printf("RelayComm: Failed to encode reduced video fragment: %v", err)
-		return fragment
-	}
-	return reduced.Bytes()
+	b.availableFrameIntervals = availableFrameIntervals
+	skippedGOPCount := int(math.Ceil(-min(availableFrameIntervals, 0) / globals.CameraGOPSize))
+	return retainedFrameCount, len(frameSizes) + skippedGOPCount*globals.CameraGOPSize // Stretch the keyframe across skipped GOPs
 }
 
 // maxAudioSampleRateWithinBandwidth returns the highest audio sample rate a stream viewer's bandwidth allows

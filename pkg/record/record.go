@@ -421,7 +421,7 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 	}
 }
 
-func (r *Recorder) SubscribeVideo(w io.Writer) error {
+func (r *Recorder) SubscribeVideo(w io.Writer, calcRetainedFrames CalcRetainedFramesFunc) error {
 	r.mu.Lock()
 	if r.videoSubCh != nil {
 		r.mu.Unlock()
@@ -434,7 +434,7 @@ func (r *Recorder) SubscribeVideo(w io.Writer) error {
 
 	go func() {
 		// Seed init segment (ftyp+moov) from latest keyframe, chunks queue in videoCh until muxing starts
-		muxer := newFMP4Muxer(w)
+		muxer := newFMP4Muxer(w, calcRetainedFrames)
 		r.videoBroadcast.frameMu.RLock()
 		keyframe := r.videoBroadcast.latestFrame
 		r.videoBroadcast.frameMu.RUnlock()
@@ -456,6 +456,9 @@ func (r *Recorder) UnsubscribeVideo() error {
 
 	if r.videoSubCh != nil {
 		r.videoBroadcast.removeConsumer(r.videoSubCh)
+		for len(r.videoSubCh) > 0 {
+			<-r.videoSubCh // Discard not-yet-muxed chunks
+		}
 	}
 	r.videoSubCh = nil
 
