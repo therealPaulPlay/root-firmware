@@ -25,10 +25,15 @@ const (
 	dialTimeout       = 8 * time.Second
 )
 
+type queuedMessage struct {
+	bytes    []byte
+	queuedAt time.Time
+}
+
 type RelayComm struct {
 	server               *rootproto.Server
-	highPrioSendChan     chan []byte
-	lowPrioSendChan      chan []byte
+	highPrioSendChan     chan queuedMessage
+	lowPrioSendChan      chan queuedMessage
 	stopChan             chan struct{}
 	doneChan             chan struct{}
 	dynamicStreamQuality dynamicStreamQuality
@@ -93,7 +98,7 @@ func (r *RelayComm) enqueueHighPrio(bytes []byte) error {
 		return fmt.Errorf("not connected")
 	}
 	select {
-	case r.highPrioSendChan <- bytes:
+	case r.highPrioSendChan <- queuedMessage{bytes: bytes, queuedAt: time.Now()}:
 		return nil
 	default:
 		return fmt.Errorf("high priority send queue full")
@@ -105,7 +110,7 @@ func (r *RelayComm) enqueueLowPrio(bytes []byte) error {
 		return fmt.Errorf("not connected")
 	}
 	select {
-	case r.lowPrioSendChan <- bytes:
+	case r.lowPrioSendChan <- queuedMessage{bytes: bytes, queuedAt: time.Now()}:
 		return nil
 	default:
 		return fmt.Errorf("low priority send queue full")
@@ -131,8 +136,8 @@ func (r *RelayComm) Start() {
 		return
 	}
 
-	r.highPrioSendChan = make(chan []byte, 25) // Keep buffer low, don't overwhelm WS
-	r.lowPrioSendChan = make(chan []byte, 25)
+	r.highPrioSendChan = make(chan queuedMessage, 25) // Keep buffer low, don't overwhelm WS
+	r.lowPrioSendChan = make(chan queuedMessage, 25)
 	r.stopChan = make(chan struct{})
 	r.doneChan = make(chan struct{})
 
@@ -254,9 +259,8 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 	}()
 
 	// Write helper — on failure, close conn and wait for reader to exit
-	write := func(bytes []byte) bool {
-		r.dynamicStreamQuality.trackWebSocketWrite(len(bytes), len(r.lowPrioSendChan) == 0, time.Now())
-		if r.writeBytes(conn, bytes) != nil {
+	write := func(message queuedMessage) bool {
+		if r.writeBytes(conn, message.bytes) != nil {
 			conn.Close()
 			<-readDone
 			return false
@@ -278,11 +282,11 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 		select {
 		case <-readDone:
 			return
-		case bytes := <-r.highPrioSendChan:
-			if !write(bytes) {
+		case message := <-r.highPrioSendChan:
+			if !write(message) {
 				return
 			}
-		case bytes := <-r.lowPrioSendChan:
+		case message := <-r.lowPrioSendChan:
 			// Drain any pending high-priority message first
 			select {
 			case hi := <-r.highPrioSendChan:
@@ -291,7 +295,8 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 				}
 			default:
 			}
-			if !write(bytes) {
+			r.dynamicStreamQuality.trackLowPrioQueueWrite(message, len(r.lowPrioSendChan) == 0, time.Now())
+			if !write(message) {
 				return
 			}
 		}

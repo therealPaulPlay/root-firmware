@@ -16,28 +16,48 @@ func congestedDynamicStreamQuality(bps float64) dynamicStreamQuality {
 }
 
 func TestDynamicStreamQualityCutsAndRecovers(t *testing.T) {
+	activeVideoStreamCount.Store(1) // Needs 3 Mbit/s for full quality
+	defer activeVideoStreamCount.Store(0)
 	q := &dynamicStreamQuality{}
 	now := time.Now()
+	message := func(byteCount int, queueWait time.Duration) queuedMessage {
+		return queuedMessage{bytes: make([]byte, byteCount), queuedAt: now.Add(-queueWait)}
+	}
+	for range 6 {
+		now = now.Add(200 * time.Millisecond)
+		q.trackLowPrioQueueWrite(message(4_000_000/8/5, 0), false, now) // 4 Mbit/s gets through
+	}
+	if q.isCongested {
+		t.Fatalf("congested by a second of backlog while full quality got through")
+	}
+
+	q = &dynamicStreamQuality{}
 	for i := range 11 {
 		if q.isCongested {
 			t.Fatalf("congested after %d sends, but the low priority send queue emptied at the 5th", i)
 		}
 		now = now.Add(200 * time.Millisecond)
-		q.trackWebSocketWrite(1_500_000/8/5, i == 4, now) // 1.5 Mbit/s gets through
+		q.trackLowPrioQueueWrite(message(1_500_000/8/5, 0), i == 4, now) // 1.5 Mbit/s gets through
 	}
 	if !q.isCongested || q.congestedStreamBps > 1_500_000 {
 		t.Fatalf("expected an estimate below 1.5 Mbit/s after a second of backlog, got %.2f Mbit/s", q.congestedStreamBps/1e6)
 	}
-	if q.trackWebSocketWrite(0, false, now.Add(time.Second)); q.lastCongestedAt != now.Add(time.Second) {
+	if q.trackLowPrioQueueWrite(message(0, 0), false, now.Add(time.Second)); q.lastCongestedAt != now.Add(time.Second) {
 		t.Errorf("bps grows while the backlog lasts")
 	}
+	if q.trackLowPrioQueueWrite(message(0, 2*time.Second), false, now); q.congestedStreamBps > 0 {
+		t.Errorf("a 2s queue wait left the stream %.2f Mbit/s", q.congestedStreamBps/1e6)
+	}
+	if q.trackLowPrioQueueWrite(message(0, 100*time.Millisecond), false, now); q.congestedStreamBps < 1_000_000 {
+		t.Errorf("a 0.1s queue wait cut the stream to %.2f Mbit/s", q.congestedStreamBps/1e6)
+	}
+	q.trackLowPrioQueueWrite(message(0, 0), true, now) // Backlog sent
 
-	q.lastCongestedAt = time.Now().Add(-8 * time.Second)
+	q.lastCongestedAt = time.Now().Add(-6 * time.Second)
 	if q.isConnInsufficientForFullQuality() {
-		t.Errorf("expected full quality 8s after the congestion, got %.2f Mbit/s", q.bpsPerStreamViewer()/1e6)
+		t.Errorf("expected full quality 6s after the congestion, got %.2f Mbit/s", q.bpsPerStreamViewer()/1e6)
 	}
 	activeVideoStreamCount.Store(2)
-	defer activeVideoStreamCount.Store(0)
 	if !q.isConnInsufficientForFullQuality() {
 		t.Errorf("expected two viewers to split the estimate below full quality, got %.2f Mbit/s each", q.bpsPerStreamViewer()/1e6)
 	}

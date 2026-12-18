@@ -13,48 +13,65 @@ import (
 
 // bps = bits per second
 const (
-	fullQualityVideoBps              = globals.CameraBitsPerSecond
-	fullQualityAudioBps              = globals.AudioBitsPerSecond
-	fullQualityStreamBps             = fullQualityVideoBps + fullQualityAudioBps
-	audioFractionOfBandwidth         = float64(fullQualityAudioBps) / fullQualityStreamBps
-	minStreamAudioSampleRate         = globals.AudioSampleRate / 3
-	bpsDoublingTimeAfterCongestion   = 4 * time.Second
-	bandwidthFractionCongestedStream = 0.85
+	fullQualityVideoBps            = globals.CameraBitsPerSecond
+	fullQualityAudioBps            = globals.AudioBitsPerSecond
+	fullQualityStreamBps           = fullQualityVideoBps + fullQualityAudioBps
+	audioFractionOfBandwidth       = float64(fullQualityAudioBps) / fullQualityStreamBps
+	minStreamAudioSampleRate       = globals.AudioSampleRate / 3
+	bpsDoublingTimeAfterCongestion = 4 * time.Second
+	backlogSendTime                = time.Second
 )
 
 type dynamicStreamQuality struct {
 	mu                 sync.Mutex
 	isCongested        bool
-	congestedStreamBps float64 // The bps the stream gets cut to
+	congestedStreamBps float64 // Bps stream gets reduced to
 	lastCongestedAt    time.Time
 
 	backlogStartedAt      time.Time // Zero while lowPrioSendChan flows well
 	bitsSentDuringBacklog int
 }
 
-// WebSocket measurements ----------------------------------------------------------------------------
+// WebSocket measurements (low-priority queue only) ----------------------------------------------------------------------------
 
-// trackWebSocketWrite cuts the stream's bps while the low priority send queue hasn't emptied for a second
-func (q *dynamicStreamQuality) trackWebSocketWrite(byteCount int, isLowPrioSendQueueEmpty bool, now time.Time) {
+// trackLowPrioQueueWrite cuts the stream's bps if low priority throughput bps is below bps required for stream
+func (q *dynamicStreamQuality) trackLowPrioQueueWrite(message queuedMessage, isLowPrioSendQueueEmpty bool, now time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if isLowPrioSendQueueEmpty {
-		q.backlogStartedAt = time.Time{}
-		return
-	}
-	if q.backlogStartedAt.IsZero() {
-		q.backlogStartedAt, q.bitsSentDuringBacklog = now, 0
-	}
 
-	// Keep the allowed bits per second below what gets through until the backlog is sent
-	if backlogDuration := now.Sub(q.backlogStartedAt); backlogDuration >= time.Second {
-		deliveredBps := float64(q.bitsSentDuringBacklog) / backlogDuration.Seconds()
-		if !q.isCongested {
-			log.Println("RelayComm: Reducing stream quality due to insufficient connection bandwidth")
+	if isLowPrioSendQueueEmpty {
+		// No backlog ---
+		q.backlogStartedAt = time.Time{}
+	} else {
+		// Has backlog, use it to measure the bandwidth ---
+		if q.backlogStartedAt.IsZero() {
+			q.backlogStartedAt = now
+			q.bitsSentDuringBacklog = 0
 		}
-		q.isCongested, q.congestedStreamBps, q.lastCongestedAt = true, bandwidthFractionCongestedStream*deliveredBps, now
+
+		backlogDuration := now.Sub(q.backlogStartedAt)
+		lowPrioThroughputBps := float64(q.bitsSentDuringBacklog) / backlogDuration.Seconds()
+		q.bitsSentDuringBacklog += 8 * len(message.bytes)
+
+		// Too short a backlog to measure the throughput
+		if backlogDuration < time.Second {
+			return
+		}
+
+		// Bandwidth is enough for all streams at full quality, ignore backlog growth
+		fullQualityBps := float64(activeVideoStreamCount.Load()*fullQualityVideoBps + activeAudioStreamCount.Load()*fullQualityAudioBps)
+		if lowPrioThroughputBps >= fullQualityBps {
+			return
+		}
+
+		if !q.isCongested {
+			log.Printf("RelayComm: Reducing stream quality, connection bandwidth insufficient (%.2f Mbit/s)", lowPrioThroughputBps/1e6)
+		}
+		q.isCongested = true
+		queueWait := now.Sub(message.queuedAt)
+		q.congestedStreamBps = lowPrioThroughputBps * (1 - queueWait.Seconds()/backlogSendTime.Seconds()) // Leave room to send the backlog within backlogSendTime
+		q.lastCongestedAt = now
 	}
-	q.bitsSentDuringBacklog += 8 * byteCount
 }
 
 // resetBacklog clears the backlog on relay reconnect (since ws.go clears it)
@@ -81,7 +98,7 @@ func (q *dynamicStreamQuality) bpsPerStreamViewer() float64 {
 	estimatedBps := max(minBpsPerStreamViewer*streamViewerCount, q.congestedStreamBps) * math.Exp2(time.Since(q.lastCongestedAt).Seconds()/bpsDoublingTimeAfterCongestion.Seconds())
 	if estimatedBps >= maxEstimatedBps {
 		q.isCongested = false
-		log.Println("RelayComm: Connection bandwidth recovered, full stream quality restored")
+		log.Println("RelayComm: Full stream quality restored, connection recovered")
 	}
 	return min(maxEstimatedBps, estimatedBps) / streamViewerCount
 }
