@@ -193,11 +193,11 @@ func (r *Recorder) startCamera() error {
 	args := []string{
 		"-t", "0", "-o", "-",
 		"--codec", "h264", "-n", "--inline",
-		"--framerate", fmt.Sprintf("%d", globals.CameraFramesPerSecond),
-		"--width", fmt.Sprintf("%d", globals.CameraWidth),
-		"--height", fmt.Sprintf("%d", globals.CameraHeight),
-		"-b", fmt.Sprintf("%d", globals.CameraBitsPerSecond),
-		"-g", fmt.Sprintf("%d", globals.CameraGOPSize),
+		"--framerate", fmt.Sprintf("%d", globals.VideoFramesPerSecond),
+		"--width", fmt.Sprintf("%d", globals.VideoWidth),
+		"--height", fmt.Sprintf("%d", globals.VideoHeight),
+		"-b", fmt.Sprintf("%d", globals.VideoBitsPerSecond),
+		"-g", fmt.Sprintf("%d", globals.VideoGOPSize),
 		"--metadata", globals.CameraMetadataPath, "--metadata-format", "txt",
 	}
 	if IsFlipEnabled() {
@@ -512,7 +512,7 @@ func (r *Recorder) StopRecording(eventID string, eventType string, preview []byt
 		return 0, fmt.Errorf("no video data")
 	}
 
-	gopInterval := time.Second * time.Duration(globals.CameraGOPSize) / time.Duration(globals.CameraFramesPerSecond)
+	gopInterval := time.Second * time.Duration(globals.VideoGOPSize) / time.Duration(globals.VideoFramesPerSecond)
 	duration := gopInterval * time.Duration(len(videoEntries))
 	durationSec := math.Round(duration.Seconds()*100) / 100
 	log.Printf("Recorder: Enqueuing mux job (%.2fs) to %s", durationSec, outputPath)

@@ -13,7 +13,7 @@ import (
 
 // bps = bits per second
 const (
-	fullQualityVideoBps      = globals.CameraBitsPerSecond
+	fullQualityVideoBps      = globals.VideoBitsPerSecond
 	fullQualityAudioBps      = globals.AudioBitsPerSecond
 	fullQualityStreamBps     = fullQualityVideoBps + fullQualityAudioBps
 	minStreamAudioSampleRate = globals.AudioSampleRate / 3
@@ -85,8 +85,8 @@ func (q *dynamicStreamQuality) resetBacklog() {
 
 // streamBpsBudget returns all streams' bps budget
 func (q *dynamicStreamQuality) streamBpsBudget() float64 {
-	const minBpsPerStreamViewer = minStreamAudioSampleRate * globals.AudioBitsPerSample // Lowest audio quality (before no audio)
-	const maxStreamBpsBudget = globals.MaxConcurrentStreams * fullQualityStreamBps      // Every stream viewer at full quality
+	const minBpsPerStreamViewer = fullQualityVideoBps / globals.VideoFramesPerSecond // Roughly 1 FPS video without audio
+	const maxStreamBpsBudget = globals.MaxConcurrentStreams * fullQualityStreamBps   // Every stream viewer at full quality
 	streamViewerCount := float64(max(1, activeVideoStreamCount.Load()))
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -137,14 +137,14 @@ type videoStreamSendBudget struct {
 // calcRetainedVideoFrames returns how many frames of a GOP fit the upload budget
 func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retainedFrameCount, playbackDurationInFrames int) {
 	if b.availableFrameIntervals < 0 {
-		b.availableFrameIntervals += globals.CameraGOPSize
+		b.availableFrameIntervals += globals.VideoGOPSize
 		return 0, 0 // GOP skipped
 	}
 	availableVideoBps := Get().dynamicStreamQuality.availableVideoBpsPerStream()
 	if availableVideoBps >= fullQualityVideoBps {
 		return len(frameSizes), len(frameSizes) // Full quality
 	}
-	frameIntervalsPerByte := 8 * globals.CameraFramesPerSecond / availableVideoBps
+	frameIntervalsPerByte := 8 * globals.VideoFramesPerSecond / availableVideoBps
 	availableFrameIntervals := min(b.availableFrameIntervals, float64(len(frameSizes))) + float64(len(frameSizes)) // Saves up at most one GOP
 
 	// Keep the keyframe, and subsequent frames while they fit
@@ -153,8 +153,8 @@ func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retai
 		retainedFrameCount++
 	}
 	b.availableFrameIntervals = availableFrameIntervals
-	skippedGOPCount := int(math.Ceil(-min(availableFrameIntervals, 0) / globals.CameraGOPSize))
-	return retainedFrameCount, len(frameSizes) + skippedGOPCount*globals.CameraGOPSize // Stretch the keyframe across skipped GOPs
+	skippedGOPCount := int(math.Ceil(-min(availableFrameIntervals, 0) / globals.VideoGOPSize))
+	return retainedFrameCount, len(frameSizes) + skippedGOPCount*globals.VideoGOPSize // Stretch the keyframe across skipped GOPs
 }
 
 // maxAudioSampleRateWithinBandwidth returns the highest audio sample rate the bandwidth allows, or noBudgetForAudio

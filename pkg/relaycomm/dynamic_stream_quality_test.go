@@ -94,9 +94,9 @@ func TestCalcRetainedVideoFrames(t *testing.T) {
 	gop := []int{60000, 15000, 15000, 15000, 15000}
 
 	for videoBps, want := range map[float64]string{
-		globals.CameraBitsPerSecond: "[5/5 5/5 5/5 5/5]",   // Everything fits
-		2_200_000:                   "[3/5 3/5 3/5 3/5]",   // Keyframe and two P-frames fit
-		500_000:                     "[1/15 0/0 0/0 1/15]", // Each keyframe takes three GOPs to send
+		fullQualityVideoBps: "[5/5 5/5 5/5 5/5]",   // Everything fits
+		2_200_000:           "[3/5 3/5 3/5 3/5]",   // Keyframe and two P-frames fit
+		500_000:             "[1/15 0/0 0/0 1/15]", // Each keyframe takes three GOPs to send
 	} {
 		instance = &RelayComm{dynamicStreamQuality: congestedDynamicStreamQuality(videoBps)}
 		var b videoStreamSendBudget

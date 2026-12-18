@@ -12,7 +12,7 @@ import (
 )
 
 const fmp4Timescale = uint32(90000)
-const sampleDur = fmp4Timescale / uint32(globals.CameraFramesPerSecond) // 6000 ticks per frame
+const sampleDur = fmp4Timescale / uint32(globals.VideoFramesPerSecond) // 6000 ticks per frame
 
 // Optional passed function for dynamically reducing FPS
 type CalcRetainedFramesFunc func(frameSizes []int) (retainedFrameCount, playbackDurationInFrames int)

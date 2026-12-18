@@ -24,12 +24,12 @@ func init() {
 	HardwareModel = strings.TrimRight(string(data), "\x00")
 }
 
-// Camera
-const CameraFramesPerSecond = 15
-const CameraGOPSize = 5   // Frames per GOP (keyframe interval)
-const CameraWidth = 1920  // Horizontal pixels
-const CameraHeight = 1080 // Vertical pixels
-const CameraBitsPerSecond = 3_000_000
+// Video
+const VideoFramesPerSecond = 15
+const VideoGOPSize = 5   // Frames per GOP (keyframe interval)
+const VideoWidth = 1920  // Horizontal pixels
+const VideoHeight = 1080 // Vertical pixels
+const VideoBitsPerSecond = 3_000_000
 
 // Viewfinder (BLE pairing preview)
 const ViewfinderWidth = 64
