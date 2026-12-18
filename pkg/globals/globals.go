@@ -25,11 +25,11 @@ func init() {
 }
 
 // Camera
-const CameraFramerate = 15      // Frames per second
-const CameraGOPSize = 5         // Frames per GOP (keyframe interval)
-const CameraWidth = 1920        // Horizontal pixels
-const CameraHeight = 1080       // Vertical pixels
-const CameraBitrate = 3_000_000 // Bits per second
+const CameraFramesPerSecond = 15
+const CameraGOPSize = 5   // Frames per GOP (keyframe interval)
+const CameraWidth = 1920  // Horizontal pixels
+const CameraHeight = 1080 // Vertical pixels
+const CameraBitsPerSecond = 3_000_000
 
 // Viewfinder (BLE pairing preview)
 const ViewfinderWidth = 64
@@ -39,7 +39,8 @@ const ViewfinderHeight = 36
 const AudioSampleRate = 48000 // Hz
 const AudioChannels = 1       // Mono
 const AudioBitsPerSample = 16 // S16_LE
-const AudioBytesPerSecond = AudioSampleRate * AudioChannels * (AudioBitsPerSample / 8)
+const AudioBitsPerSecond = AudioSampleRate * AudioChannels * AudioBitsPerSample
+const AudioBytesPerSecond = AudioBitsPerSecond / 8
 const AudioChunkSize = 48 * 1024 // Bytes per audio chunk (~500ms at 48kHz mono S16_LE)
 
 // Streaming

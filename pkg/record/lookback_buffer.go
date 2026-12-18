@@ -10,7 +10,7 @@ import (
 // Ring buffer capacities derived from max recording + lookback durations
 var (
 	maxBufferDuration = globals.MaxRecordDuration + globals.LookbackDuration + 5*time.Second // headroom
-	gopsPerSecond     = globals.CameraFramerate / globals.CameraGOPSize
+	gopsPerSecond     = globals.CameraFramesPerSecond / globals.CameraGOPSize
 	audioChunksPerSec = (globals.AudioBytesPerSecond + globals.AudioChunkSize - 1) / globals.AudioChunkSize // rounded up
 	videoRingCapacity = int(maxBufferDuration.Seconds())*gopsPerSecond + 10
 	audioRingCapacity = int(maxBufferDuration.Seconds())*audioChunksPerSec + 10

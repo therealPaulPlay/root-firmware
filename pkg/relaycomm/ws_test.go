@@ -44,7 +44,7 @@ func TestGet_PanicsWithoutInit(t *testing.T) {
 }
 
 func TestRelayComm_enqueueHighPrio_NotConnected(t *testing.T) {
-	r := &RelayComm{sendChan: nil}
+	r := &RelayComm{highPrioSendChan: nil}
 	err := r.enqueueHighPrio([]byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Errorf("enqueueHighPrio() error = %v, want 'not connected'", err)
@@ -52,8 +52,8 @@ func TestRelayComm_enqueueHighPrio_NotConnected(t *testing.T) {
 }
 
 func TestRelayComm_enqueueHighPrio_QueueFull(t *testing.T) {
-	r := &RelayComm{sendChan: make(chan []byte, 1)}
-	r.sendChan <- []byte("first")
+	r := &RelayComm{highPrioSendChan: make(chan []byte, 1)}
+	r.highPrioSendChan <- []byte("first")
 
 	err := r.enqueueHighPrio([]byte("second"))
 	if err == nil || !strings.Contains(err.Error(), "queue full") {
@@ -62,12 +62,12 @@ func TestRelayComm_enqueueHighPrio_QueueFull(t *testing.T) {
 }
 
 func TestRelayComm_enqueueHighPrio_Success(t *testing.T) {
-	r := &RelayComm{sendChan: make(chan []byte, 10)}
+	r := &RelayComm{highPrioSendChan: make(chan []byte, 10)}
 	if err := r.enqueueHighPrio([]byte("hello")); err != nil {
 		t.Errorf("enqueueHighPrio() error = %v", err)
 	}
 	select {
-	case received := <-r.sendChan:
+	case received := <-r.highPrioSendChan:
 		if string(received) != "hello" {
 			t.Errorf("received = %q, want 'hello'", string(received))
 		}
@@ -94,8 +94,8 @@ func TestRelayComm_Start_WithoutRelayDomain(t *testing.T) {
 	r := Get()
 	r.Start()
 
-	if r.sendChan != nil {
-		t.Error("Start() should not create sendChan when relay domain is not configured")
+	if r.highPrioSendChan != nil {
+		t.Error("Start() should not create highPrioSendChan when relay domain is not configured")
 	}
 }
 
@@ -114,8 +114,8 @@ func TestRelayComm_Start_WithoutRelayKey(t *testing.T) {
 	r := Get()
 	r.Start()
 
-	if r.sendChan != nil {
-		t.Error("Start() should not create sendChan when relay key is not configured")
+	if r.highPrioSendChan != nil {
+		t.Error("Start() should not create highPrioSendChan when relay key is not configured")
 	}
 }
 

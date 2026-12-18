@@ -278,10 +278,7 @@ func handleStartStream(clientID string, payload []byte, respond rootproto.Respon
 		return nil
 	}
 
-	// Only start audio if video started to prevent orphaned audio streams
-	if StartVideoStreamForClient(clientID, MsgStreamVideoChunk) && record.IsMicEnabled() {
-		StartAudioStreamForClient(clientID)
-	}
+	StartStreamForClient(clientID)
 
 	return nil
 }

@@ -81,7 +81,7 @@ func muxAudio(entries []lookbackEntry, videoEntries []lookbackEntry, outputPath 
 
 	// Audio and video chunks overlap differently before their timestamps,
 	// so align the first audio chunk's start to the video's effective start
-	gopInterval := time.Second * time.Duration(globals.CameraGOPSize) / time.Duration(globals.CameraFramerate)
+	gopInterval := time.Second * time.Duration(globals.CameraGOPSize) / time.Duration(globals.CameraFramesPerSecond)
 	videoStart := videoEntries[0].timestamp
 	videoActualStart := videoStart.Add(-gopInterval)
 	bytesPerSec := float64(globals.AudioBytesPerSecond)

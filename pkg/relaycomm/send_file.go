@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sync/atomic"
 	"time"
@@ -80,7 +81,10 @@ func SendFileInChunksAsync(clientID, filePath, fileType string, metadata map[str
 			if metadata != nil {
 				payload["metadata"] = metadata
 			}
-			_ = Get().server.Push(clientID, MsgFileChunk, payload, Get().enqueueLowPrio)
+			if err := Get().server.Push(clientID, MsgFileChunk, payload, Get().enqueueLowPrio); err != nil {
+				log.Printf("RelayComm: File transfer failed: %v", err)
+				return
+			}
 
 			if chunkIndex < totalChunks-1 {
 				time.Sleep(delayBetweenChunks)

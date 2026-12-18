@@ -12,7 +12,7 @@ import (
 )
 
 const fmp4Timescale = uint32(90000)
-const sampleDur = fmp4Timescale / uint32(globals.CameraFramerate) // 6000 ticks per frame
+const sampleDur = fmp4Timescale / uint32(globals.CameraFramesPerSecond) // 6000 ticks per frame
 
 // fmp4Muxer converts raw H.264 Annex B into fragmented MP4, flushing per GOP
 type fmp4Muxer struct {
