@@ -68,7 +68,7 @@ func (q *dynamicStreamQuality) resetBacklog() {
 
 // bpsPerStreamViewer returns each stream viewer's share of the estimated connection bandwidth
 func (q *dynamicStreamQuality) bpsPerStreamViewer() float64 {
-	const minBpsPerStreamViewer = minStreamAudioSampleRate * globals.AudioBitsPerSample // Lowest audio quality
+	const minBpsPerStreamViewer = minStreamAudioSampleRate * globals.AudioBitsPerSample // Lowest audio quality (before no audio)
 	const maxEstimatedBps = globals.MaxConcurrentStreams * fullQualityStreamBps         // Every stream viewer at full quality
 	streamViewerCount := float64(max(1, activeVideoStreamCount.Load()))
 	q.mu.Lock()
@@ -98,10 +98,11 @@ func (q *dynamicStreamQuality) isConnInsufficientForFullQuality() bool {
 // availableVideoBpsPerStreamViewer returns what's left of each stream viewer's bandwidth after audio
 func (q *dynamicStreamQuality) availableVideoBpsPerStreamViewer() float64 {
 	bps := q.bpsPerStreamViewer()
-	if activeAudioStreamCount.Load() == 0 {
+	sampleRate, noBudgetForAudio := maxAudioSampleRateWithinBandwidth(bps)
+	if activeAudioStreamCount.Load() == 0 || noBudgetForAudio {
 		return bps
 	}
-	return bps - float64(maxAudioSampleRateWithinBandwidth(bps)*globals.AudioBitsPerSample)
+	return bps - float64(sampleRate*globals.AudioBitsPerSample)
 }
 
 // Stream quality adjustments -------------------------------------------------------------------
@@ -124,10 +125,6 @@ func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retai
 	frameIntervalsPerByte := 8 * globals.CameraFramesPerSecond / availableVideoBps
 	availableFrameIntervals := min(b.availableFrameIntervals, float64(len(frameSizes))) + float64(len(frameSizes)) // Saves up at most one GOP
 
-	if float64(frameSizes[0])*frameIntervalsPerByte > availableFrameIntervals+bpsDoublingTimeAfterCongestion.Seconds()*globals.CameraFramesPerSecond {
-		return 0, 0 // Skip keyframes that can't fit within bpsDoublingTimeAfterCongestion
-	}
-
 	// Keep the keyframe, and subsequent frames while they fit
 	for retainedFrameCount < len(frameSizes) && (retainedFrameCount == 0 || float64(frameSizes[retainedFrameCount])*frameIntervalsPerByte <= availableFrameIntervals) {
 		availableFrameIntervals -= float64(frameSizes[retainedFrameCount]) * frameIntervalsPerByte
@@ -138,26 +135,37 @@ func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retai
 	return retainedFrameCount, len(frameSizes) + skippedGOPCount*globals.CameraGOPSize // Stretch the keyframe across skipped GOPs
 }
 
-// maxAudioSampleRateWithinBandwidth returns the highest audio sample rate a stream viewer's bandwidth allows
-func maxAudioSampleRateWithinBandwidth(bpsPerStreamViewer float64) int {
+// maxAudioSampleRateWithinBandwidth returns the highest audio sample rate a stream viewer's bandwidth allows, or noBudgetForAudio
+func maxAudioSampleRateWithinBandwidth(bpsPerStreamViewer float64) (sampleRate int, noBudgetForAudio bool) {
 	audioBps := bpsPerStreamViewer * audioFractionOfBandwidth
 	for divisor := 1; ; divisor++ {
-		sampleRate := globals.AudioSampleRate / divisor
-		if sampleRate <= minStreamAudioSampleRate || float64(sampleRate*globals.AudioBitsPerSample) <= audioBps {
-			return sampleRate
+		sampleRate = globals.AudioSampleRate / divisor
+		if sampleRate < minStreamAudioSampleRate {
+			break
+		}
+		if float64(sampleRate*globals.AudioBitsPerSample) <= audioBps {
+			return sampleRate, false
 		}
 	}
+	return 0, true // Skip audio entirely if bandwidth is too little to carry it so video gets precedence
 }
 
 // reduceAudioChunkSize lowers the sample rate of an S16_LE mono PCM chunk to what the bandwidth allows
-func reduceAudioChunkSize(pcm []byte) (reducedPCM []byte, sampleRate int) {
-	sampleRate = maxAudioSampleRateWithinBandwidth(Get().dynamicStreamQuality.bpsPerStreamViewer())
-	if sampleRate == globals.AudioSampleRate {
-		return pcm, sampleRate // Full quality
+func reduceAudioChunkSize(pcm []byte) (reducedPCM []byte, sampleRate int, noBudgetForAudio bool) {
+	sampleRate, noBudgetForAudio = maxAudioSampleRateWithinBandwidth(Get().dynamicStreamQuality.bpsPerStreamViewer())
+
+	// No audio (not enough bandwidth for it)
+	if noBudgetForAudio {
+		return nil, 0, true
 	}
-	samplesPerGroup := globals.AudioSampleRate / sampleRate
+
+	// Full quality audio
+	if sampleRate == globals.AudioSampleRate {
+		return pcm, sampleRate, false
+	}
 
 	// Average each group into one sample
+	samplesPerGroup := globals.AudioSampleRate / sampleRate
 	for group := range slices.Chunk(pcm, 2*samplesPerGroup) {
 		var sum int
 		for i := 0; i < len(group); i += 2 {
@@ -165,5 +173,5 @@ func reduceAudioChunkSize(pcm []byte) (reducedPCM []byte, sampleRate int) {
 		}
 		reducedPCM = binary.LittleEndian.AppendUint16(reducedPCM, uint16(int16(sum/(len(group)/2))))
 	}
-	return reducedPCM, sampleRate
+	return reducedPCM, sampleRate, false
 }

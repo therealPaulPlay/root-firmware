@@ -79,7 +79,7 @@ func (w *videoStreamWriter) Write(segment []byte) (int, error) {
 	return len(segment), nil
 }
 
-// stopStream signals a stream's sendLoop to exit and waits for it to finish
+// stopStream signals a stream's send loop to exit and waits for it to finish
 func stopStream(s *stream) {
 	close(s.stopCh)
 	s.wg.Wait()
@@ -135,39 +135,63 @@ func (sm *streamManager) evictOldest() {
 	sm.stopAudioLocked(oldestID, "Stream viewer limit reached", false)
 }
 
-func sendLoop(s *stream, chunkPayload func(chunk []byte) map[string]any) {
+// pushChunk sends one chunk of a video or audio stream to its viewer
+func pushChunk(s *stream, payload map[string]any) error {
+	payload["success"] = true
+	payload["slowConnection"] = Get().dynamicStreamQuality.isConnInsufficientForFullQuality() && activeFileTransferCount.Load() == 0 // Stream is throttled + no file transfers running
+	err := Get().server.Push(s.clientID, s.msgType, payload, Get().enqueueLowPrio)
+	if err != nil {
+		log.Printf("RelayComm: Dropped %s chunk message for %s: %v", s.msgType, s.clientID, err)
+	}
+	return err
+}
+
+func videoSendLoop(s *stream) {
 	defer s.wg.Done()
-	chunkIndex := 0
+	isInit := true
 	for {
 		select {
 		case <-s.stopCh:
 			return
-		case data, ok := <-s.ch:
+		case segment := <-s.ch:
+			err := pushChunk(s, map[string]any{"chunk": segment, "isInit": isInit})
+			if err == nil {
+				isInit = false
+				continue
+			}
+			// Init segment is essential for playback -> end stream if it fails to send
+			if isInit {
+				log.Printf("RelayComm: Failed to send init segment, stopping stream for %s", s.clientID)
+				go func() {
+					streams.mu.Lock()
+					defer streams.mu.Unlock()
+					// Still this client's current stream (race condition)
+					if streams.video[s.clientID] == s {
+						streams.stopVideoLocked(s.clientID, "WebSocket overwhelmed", false)
+						streams.stopAudioLocked(s.clientID, "WebSocket overwhelmed", false)
+					}
+				}()
+				return
+			}
+		}
+	}
+}
+
+func audioSendLoop(s *stream) {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case pcm, ok := <-s.ch:
 			if !ok {
 				return
 			}
-			payload := chunkPayload(data)
-			payload["success"] = true
-			payload["chunkIndex"] = chunkIndex
-			payload["slowConnection"] = Get().dynamicStreamQuality.isConnInsufficientForFullQuality() && activeFileTransferCount.Load() == 0 // Stream is throttled + no file transfers running
-			if err := Get().server.Push(s.clientID, s.msgType, payload, Get().enqueueLowPrio); err != nil {
-				if chunkIndex == 0 {
-					log.Printf("RelayComm: Failed to send init segment for %s: %v", s.clientID, err)
-					go func() {
-						streams.mu.Lock()
-						// Ensure this is still the most recent stream, if so, end both video and audio
-						if streams.video[s.clientID] == s {
-							streams.stopVideoLocked(s.clientID, "WebSocket overwhelmed", false)
-							streams.stopAudioLocked(s.clientID, "WebSocket overwhelmed", false)
-						}
-						streams.mu.Unlock()
-					}()
-					return
-				}
-				log.Printf("RelayComm: Dropped %s chunk message for %s: %v", s.msgType, s.clientID, err)
+			reducedPCM, sampleRate, noBudgetForAudio := reduceAudioChunkSize(pcm)
+			if noBudgetForAudio {
 				continue
 			}
-			chunkIndex++
+			pushChunk(s, map[string]any{"chunk": reducedPCM, "sampleRate": sampleRate})
 		}
 	}
 }
@@ -212,9 +236,7 @@ func (sm *streamManager) startVideoLocked(clientID string) bool {
 	s.wg.Add(1)
 	sm.video[clientID] = s
 	activeVideoStreamCount.Add(1)
-	go sendLoop(s, func(segment []byte) map[string]any {
-		return map[string]any{"chunk": segment}
-	})
+	go videoSendLoop(s)
 	log.Printf("RelayComm: Started video stream for device %s (viewers: %d)", clientID, activeVideoStreamCount.Load())
 	return true
 }
@@ -233,10 +255,7 @@ func (sm *streamManager) startAudioLocked(clientID string) {
 	s.wg.Add(1)
 	sm.audio[clientID] = s
 	activeAudioStreamCount.Add(1)
-	go sendLoop(s, func(pcm []byte) map[string]any {
-		reducedPCM, sampleRate := reduceAudioChunkSize(pcm)
-		return map[string]any{"chunk": reducedPCM, "sampleRate": sampleRate}
-	})
+	go audioSendLoop(s)
 	log.Printf("RelayComm: Started audio stream for device %s", clientID)
 }
 

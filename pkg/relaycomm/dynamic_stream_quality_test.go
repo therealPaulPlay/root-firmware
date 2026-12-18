@@ -53,6 +53,10 @@ func TestVideoGetsBandwidthAudioLeaves(t *testing.T) {
 	if got := q.availableVideoBpsPerStreamViewer(); math.Abs(got-(2_000_000-24000*globals.AudioBitsPerSample)) > 1000 {
 		t.Errorf("with 24 kHz audio, video gets %.3f Mbit/s, want 1.616 Mbit/s", got/1e6)
 	}
+	q = congestedDynamicStreamQuality(1_000_000)
+	if got := q.availableVideoBpsPerStreamViewer(); math.Abs(got-1_000_000) > 1000 {
+		t.Errorf("without room for 16 kHz audio, video gets %.3f Mbit/s, want 1 Mbit/s", got/1e6)
+	}
 }
 
 func TestCalcRetainedVideoFrames(t *testing.T) {
@@ -84,10 +88,11 @@ func TestReduceAudioChunkSize(t *testing.T) {
 	for bps, want := range map[float64][]byte{
 		fullQualityStreamBps: pcm,                                  // 48 kHz: unchanged
 		2_000_000:            {0x02, 0x00, 0xFB, 0xFF, 0x0A, 0x00}, // 24 kHz: 2, -5, 10
-		0:                    {0x00, 0x00, 0x02, 0x00},             // Lowest estimate, 16 kHz: 0, 2
+		1_500_000:            {0x00, 0x00, 0x02, 0x00},             // 16 kHz: 0, 2
+		1_000_000:            nil,                                  // No budget for audio
 	} {
 		instance = &RelayComm{dynamicStreamQuality: congestedDynamicStreamQuality(bps)}
-		if got, _ := reduceAudioChunkSize(pcm); !bytes.Equal(got, want) {
+		if got, _, _ := reduceAudioChunkSize(pcm); !bytes.Equal(got, want) {
 			t.Errorf("%.2f Mbit/s: reduced PCM %v, want %v", bps/1e6, got, want)
 		}
 	}
