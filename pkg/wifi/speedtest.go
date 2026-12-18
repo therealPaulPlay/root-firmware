@@ -11,8 +11,8 @@ import (
 )
 
 type ConnectionSpeedTest struct {
-	UploadBps        int64  `cbor:"uploadBps"`
-	DownloadBps      int64  `cbor:"downloadBps"`
+	UploadBps        int64  `cbor:"uploadBps"`   // Bits per second
+	DownloadBps      int64  `cbor:"downloadBps"` // Bits per second
 	AccessPointBSSID string `cbor:"accessPointBSSID"`
 }
 

@@ -193,11 +193,11 @@ func (r *Recorder) startCamera() error {
 	args := []string{
 		"-t", "0", "-o", "-",
 		"--codec", "h264", "-n", "--inline",
-		"--framerate", fmt.Sprintf("%d", globals.CameraFramerate),
-		"--width", fmt.Sprintf("%d", globals.CameraWidth),
-		"--height", fmt.Sprintf("%d", globals.CameraHeight),
-		"-b", fmt.Sprintf("%d", globals.CameraBitrate),
-		"-g", fmt.Sprintf("%d", globals.CameraGOPSize),
+		"--framerate", fmt.Sprintf("%d", globals.VideoFramesPerSecond),
+		"--width", fmt.Sprintf("%d", globals.VideoWidth),
+		"--height", fmt.Sprintf("%d", globals.VideoHeight),
+		"-b", fmt.Sprintf("%d", globals.VideoBitsPerSecond),
+		"-g", fmt.Sprintf("%d", globals.VideoGOPSize),
 		"--metadata", globals.CameraMetadataPath, "--metadata-format", "txt",
 	}
 	if IsFlipEnabled() {
@@ -421,37 +421,33 @@ func (r *Recorder) audioBroadcastLoop(stdout io.ReadCloser, i2s bool) {
 	}
 }
 
-func (r *Recorder) SubscribeVideo(w io.Writer) (done chan struct{}, err error) {
+func (r *Recorder) SubscribeVideo(w io.Writer, calcRetainedFrames CalcRetainedFramesFunc) error {
 	r.mu.Lock()
 	if r.videoSubCh != nil {
 		r.mu.Unlock()
-		return nil, fmt.Errorf("video subscription already active") // Only allow one at a time since muxing is expensive
+		return fmt.Errorf("video subscription already active") // Only allow one at a time since muxing is expensive
 	}
 	videoCh := make(chan []byte, 50) // Buffer up to 50 chunks (~8s)
 	r.videoSubCh = videoCh
 	r.videoBroadcast.addConsumer(videoCh)
 	r.mu.Unlock()
 
-	// Seed init segment (ftyp+moov) from latest keyframe, chunks queue in videoCh until muxing starts
-	muxer := newFMP4Muxer(w)
-	r.videoBroadcast.frameMu.RLock()
-	keyframe := r.videoBroadcast.latestFrame
-	r.videoBroadcast.frameMu.RUnlock()
-	if len(keyframe) > 0 {
-		muxer.SeedKeyframe(keyframe)
-	}
-
-	done = make(chan struct{})
 	go func() {
-		defer close(done)
+		// Seed init segment (ftyp+moov) from latest keyframe, chunks queue in videoCh until muxing starts
+		muxer := newFMP4Muxer(w, calcRetainedFrames)
+		r.videoBroadcast.frameMu.RLock()
+		keyframe := r.videoBroadcast.latestFrame
+		r.videoBroadcast.frameMu.RUnlock()
+		if len(keyframe) > 0 {
+			muxer.SeedKeyframe(keyframe)
+		}
 		for data := range videoCh {
 			muxer.Write(data)
 		}
-		// No Flush — partial GOP on teardown would poison initSegment cache
 	}()
 
 	log.Println("Recorder: Video consumer subscribed")
-	return done, nil
+	return nil
 }
 
 func (r *Recorder) UnsubscribeVideo() error {
@@ -460,6 +456,9 @@ func (r *Recorder) UnsubscribeVideo() error {
 
 	if r.videoSubCh != nil {
 		r.videoBroadcast.removeConsumer(r.videoSubCh)
+		for len(r.videoSubCh) > 0 {
+			<-r.videoSubCh // Discard not-yet-muxed chunks
+		}
 	}
 	r.videoSubCh = nil
 
@@ -513,7 +512,7 @@ func (r *Recorder) StopRecording(eventID string, eventType string, preview []byt
 		return 0, fmt.Errorf("no video data")
 	}
 
-	gopInterval := time.Second * time.Duration(globals.CameraGOPSize) / time.Duration(globals.CameraFramerate)
+	gopInterval := time.Second * time.Duration(globals.VideoGOPSize) / time.Duration(globals.VideoFramesPerSecond)
 	duration := gopInterval * time.Duration(len(videoEntries))
 	durationSec := math.Round(duration.Seconds()*100) / 100
 	log.Printf("Recorder: Enqueuing mux job (%.2fs) to %s", durationSec, outputPath)

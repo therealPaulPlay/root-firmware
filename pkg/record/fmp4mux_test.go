@@ -3,9 +3,11 @@ package record
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/Eyevinn/mp4ff/avc"
+	"github.com/Eyevinn/mp4ff/mp4"
 )
 
 // makeTestGOP builds a realistic H.264 Annex B GOP: SPS + PPS + IDR + (n-1) P-slices
@@ -46,7 +48,7 @@ func readBox(data []byte) (boxType string, boxSize uint32, rest []byte) {
 
 func TestInitSegment(t *testing.T) {
 	var buf bytes.Buffer
-	m := newFMP4Muxer(&buf)
+	m := newFMP4Muxer(&buf, nil)
 	m.Write(makeTestGOP(1))
 	// Need a second GOP to flush the first
 	m.Write(makeTestGOP(1))
@@ -63,7 +65,7 @@ func TestInitSegment(t *testing.T) {
 
 func TestFragmentPerGOP(t *testing.T) {
 	var buf bytes.Buffer
-	m := newFMP4Muxer(&buf)
+	m := newFMP4Muxer(&buf, nil)
 
 	// Write 3 GOPs; first two flush on GOP boundary, third on Flush()
 	for range 3 {
@@ -93,7 +95,7 @@ func TestFragmentPerGOP(t *testing.T) {
 
 func TestEmptyFlush(t *testing.T) {
 	var buf bytes.Buffer
-	m := newFMP4Muxer(&buf)
+	m := newFMP4Muxer(&buf, nil)
 	if err := m.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +117,7 @@ func TestSeedDropsOrphanFrames(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	m := newFMP4Muxer(&buf)
+	m := newFMP4Muxer(&buf, nil)
 	m.SeedKeyframe(makeTestGOP(5)) // emits init only (ftyp+moov), no fragment
 	m.Write(orphans.Bytes())       // orphan P-frames, no IDR
 	m.Write(makeTestGOP(5))        // flushes the orphans (dropped — no IDR)
@@ -139,7 +141,7 @@ func TestSeedDropsOrphanFrames(t *testing.T) {
 
 func TestSequenceNumbers(t *testing.T) {
 	var buf bytes.Buffer
-	m := newFMP4Muxer(&buf)
+	m := newFMP4Muxer(&buf, nil)
 	for range 4 {
 		m.Write(makeTestGOP(5))
 	}
@@ -194,5 +196,38 @@ func TestFindStartCode(t *testing.T) {
 				t.Errorf("findStartCode(%s) = %d, want %d", tt.name, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCalcRetainedFrames(t *testing.T) {
+	var buf bytes.Buffer
+	gopCount := 0
+	m := newFMP4Muxer(&buf, func(frameSizes []int) (int, int) {
+		gopCount++
+		if gopCount == 2 {
+			return 0, 0 // Skipped
+		}
+		return 2, 10 // Second frame stretched across the rest of this GOP and the skipped one
+	})
+	for range 3 {
+		m.Write(makeTestGOP(5))
+	}
+	m.Flush()
+
+	file, err := mp4.DecodeFile(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var durs []uint32
+	for _, frag := range file.Segments[0].Fragments {
+		for _, s := range frag.Moof.Traf.Trun.Samples {
+			durs = append(durs, s.Dur/sampleDur)
+		}
+	}
+	if fmt.Sprint(durs) != "[1 9 1 9]" {
+		t.Errorf("frame intervals %v, want [1 9 1 9]", durs)
+	}
+	if m.decodeTime != 20*uint64(sampleDur) {
+		t.Errorf("decode time %d frames, want 20", m.decodeTime/uint64(sampleDur))
 	}
 }

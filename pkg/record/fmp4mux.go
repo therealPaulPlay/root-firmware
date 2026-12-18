@@ -12,19 +12,23 @@ import (
 )
 
 const fmp4Timescale = uint32(90000)
-const sampleDur = fmp4Timescale / uint32(globals.CameraFramerate) // 6000 ticks per frame
+const sampleDur = fmp4Timescale / uint32(globals.VideoFramesPerSecond) // 6000 ticks per frame
+
+// Optional passed function for dynamically reducing FPS
+type CalcRetainedFramesFunc func(frameSizes []int) (retainedFrameCount, playbackDurationInFrames int)
 
 // fmp4Muxer converts raw H.264 Annex B into fragmented MP4, flushing per GOP
 type fmp4Muxer struct {
-	w          io.Writer
-	seqNum     uint32
-	decodeTime uint64
-	initDone   bool
-	gopBuf     []byte
+	w                  io.Writer
+	calcRetainedFrames CalcRetainedFramesFunc
+	seqNum             uint32
+	decodeTime         uint64
+	initDone           bool
+	gopBuf             []byte
 }
 
-func newFMP4Muxer(w io.Writer) *fmp4Muxer {
-	return &fmp4Muxer{w: w}
+func newFMP4Muxer(w io.Writer, calcRetainedFrames CalcRetainedFramesFunc) *fmp4Muxer {
+	return &fmp4Muxer{w: w, calcRetainedFrames: calcRetainedFrames}
 }
 
 // SeedKeyframe emits the init segment (ftyp+moov) from a keyframe's SPS/PPS
@@ -105,6 +109,7 @@ func (m *fmp4Muxer) Flush() error {
 		flags uint32
 	}
 	var samples []sample
+	var frameSizes []int
 	hasIDR := false
 	for _, nalu := range nalus {
 		if len(nalu) == 0 || !avc.IsVideoNaluType(avc.GetNaluType(nalu[0])) {
@@ -117,6 +122,7 @@ func (m *fmp4Muxer) Flush() error {
 			hasIDR = true
 		}
 		samples = append(samples, sample{avccData, flags})
+		frameSizes = append(frameSizes, len(avccData))
 	}
 
 	// Drop fragments without an IDR — orphan P-frames would cause decode errors
@@ -124,15 +130,26 @@ func (m *fmp4Muxer) Flush() error {
 		return nil
 	}
 
-	for i, s := range samples {
+	retainedFrameCount, playbackDurationInFrames := len(samples), len(samples)
+
+	// If the function is set, use it to calculate how many frames to retain
+	if m.calcRetainedFrames != nil {
+		retainedFrameCount, playbackDurationInFrames = m.calcRetainedFrames(frameSizes)
+		if retainedFrameCount == 0 {
+			return nil // GOP skipped
+		}
+	}
+
+	for i, s := range samples[:retainedFrameCount] {
 		frag.AddFullSample(mp4.FullSample{
 			Sample:     mp4.NewSample(s.flags, sampleDur, uint32(len(s.data)), 0),
 			DecodeTime: m.decodeTime + uint64(i)*uint64(sampleDur),
 			Data:       s.data,
 		})
 	}
+	frag.Moof.Traf.Trun.Samples[retainedFrameCount-1].Dur *= uint32(playbackDurationInFrames - retainedFrameCount + 1) // Stretch the last retained frame across the dropped ones
 	m.seqNum++
-	m.decodeTime += uint64(len(samples)) * uint64(sampleDur)
+	m.decodeTime += uint64(playbackDurationInFrames) * uint64(sampleDur)
 	if err := frag.Encode(&buf); err != nil {
 		return err
 	}

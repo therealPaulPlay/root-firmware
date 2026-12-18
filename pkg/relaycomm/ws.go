@@ -1,15 +1,18 @@
 package relaycomm
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/url"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
 	rootproto "github.com/rootprivacy/root-e2ee-protocol/go-server"
+	"golang.org/x/sys/unix"
 
 	"root-firmware/pkg/config"
 	"root-firmware/pkg/devices"
@@ -22,12 +25,18 @@ const (
 	dialTimeout       = 8 * time.Second
 )
 
+type queuedMessage struct {
+	bytes    []byte
+	queuedAt time.Time
+}
+
 type RelayComm struct {
-	server          *rootproto.Server
-	sendChan        chan []byte
-	lowPrioSendChan chan []byte
-	stopChan        chan struct{}
-	doneChan        chan struct{}
+	server               *rootproto.Server
+	highPrioSendChan     chan queuedMessage
+	lowPrioSendChan      chan queuedMessage
+	stopChan             chan struct{}
+	doneChan             chan struct{}
+	dynamicStreamQuality dynamicStreamQuality
 }
 
 var instance *RelayComm
@@ -85,14 +94,14 @@ func (r *RelayComm) ClearClient(clientID string) error {
 }
 
 func (r *RelayComm) enqueueHighPrio(bytes []byte) error {
-	if r.sendChan == nil {
+	if r.highPrioSendChan == nil {
 		return fmt.Errorf("not connected")
 	}
 	select {
-	case r.sendChan <- bytes:
+	case r.highPrioSendChan <- queuedMessage{bytes: bytes, queuedAt: time.Now()}:
 		return nil
 	default:
-		return fmt.Errorf("send queue full")
+		return fmt.Errorf("high priority send queue full")
 	}
 }
 
@@ -101,10 +110,10 @@ func (r *RelayComm) enqueueLowPrio(bytes []byte) error {
 		return fmt.Errorf("not connected")
 	}
 	select {
-	case r.lowPrioSendChan <- bytes:
+	case r.lowPrioSendChan <- queuedMessage{bytes: bytes, queuedAt: time.Now()}:
 		return nil
 	default:
-		return fmt.Errorf("send queue full")
+		return fmt.Errorf("low priority send queue full")
 	}
 }
 
@@ -127,8 +136,8 @@ func (r *RelayComm) Start() {
 		return
 	}
 
-	r.sendChan = make(chan []byte, 25) // Keep buffer low, don't overwhelm WS
-	r.lowPrioSendChan = make(chan []byte, 25)
+	r.highPrioSendChan = make(chan queuedMessage, 25) // Keep buffer low, don't overwhelm WS
+	r.lowPrioSendChan = make(chan queuedMessage, 25)
 	r.stopChan = make(chan struct{})
 	r.doneChan = make(chan struct{})
 
@@ -144,7 +153,7 @@ func (r *RelayComm) Stop() {
 	<-r.doneChan
 	r.stopChan = nil
 	r.doneChan = nil
-	r.sendChan = nil
+	r.highPrioSendChan = nil
 	r.lowPrioSendChan = nil
 }
 
@@ -172,12 +181,13 @@ func (r *RelayComm) run(relayDomain string) {
 
 		delay = time.Second
 		// Drain pending writes to avoid sending old bytes (potentially with old keys) on the new connection
-		for len(r.sendChan) > 0 {
-			<-r.sendChan
+		for len(r.highPrioSendChan) > 0 {
+			<-r.highPrioSendChan
 		}
 		for len(r.lowPrioSendChan) > 0 {
 			<-r.lowPrioSendChan
 		}
+		r.dynamicStreamQuality.resetBacklog()
 		if updater.MarkRelayConnected() {
 			go updater.Get().CheckForUpdates()
 		}
@@ -215,9 +225,7 @@ func (r *RelayComm) dial(relayDomain string) *websocket.Conn {
 	}
 
 	dialer := websocket.Dialer{
-		NetDial: func(network, addr string) (net.Conn, error) {
-			return net.DialTimeout(network, addr, dialTimeout)
-		},
+		NetDial:          dialRelay,
 		HandshakeTimeout: dialTimeout,
 	}
 
@@ -251,8 +259,8 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 	}()
 
 	// Write helper — on failure, close conn and wait for reader to exit
-	write := func(bytes []byte) bool {
-		if r.writeBytes(conn, bytes) != nil {
+	write := func(message queuedMessage) bool {
+		if r.writeBytes(conn, message.bytes) != nil {
 			conn.Close()
 			<-readDone
 			return false
@@ -260,33 +268,57 @@ func (r *RelayComm) handleConnection(conn *websocket.Conn) {
 		return true
 	}
 
-	// Main loop: always drain sendChan (high priority) before lowPrioSendChan
+	// Close socket on stop
+	go func(stopChan chan struct{}) {
+		select {
+		case <-stopChan:
+			conn.Close()
+		case <-readDone:
+		}
+	}(r.stopChan)
+
+	// Main socket write loop
 	for {
 		select {
-		case <-r.stopChan:
-			conn.Close()
-			<-readDone
-			return
 		case <-readDone:
 			return
-		case bytes := <-r.sendChan:
-			if !write(bytes) {
+		case message := <-r.highPrioSendChan:
+			if !write(message) {
 				return
 			}
-		case bytes := <-r.lowPrioSendChan:
+		case message := <-r.lowPrioSendChan:
 			// Drain any pending high-priority message first
 			select {
-			case hi := <-r.sendChan:
+			case hi := <-r.highPrioSendChan:
 				if !write(hi) {
 					return
 				}
 			default:
 			}
-			if !write(bytes) {
+			r.dynamicStreamQuality.trackLowPrioQueueWrite(message, len(r.lowPrioSendChan) == 0, time.Now())
+			if !write(message) {
 				return
 			}
 		}
 	}
+}
+
+func dialRelay(network, addr string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: dialTimeout, Control: func(_, _ string, conn syscall.RawConn) error {
+		var err error
+		controlErr := conn.Control(func(fd uintptr) {
+			// Decrease unsent buffer size (by default only capped by the 4MiB send buffer) to make congestion visible faster
+			if err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, 16*1024); err != nil { // https://blog.cloudflare.com/http-2-prioritization-with-nginx/
+				return
+			}
+			// Close connection when sent data stays unacknowledged for 30s (twice the relay's heartbeat of 15s)
+			if err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, 0x12, 30_000); err != nil {
+				err = fmt.Errorf("failed to set TCP_USER_TIMEOUT (Linux only, doesn't work on other OSes): %w", err)
+			}
+		})
+		return errors.Join(controlErr, err)
+	}}
+	return dialer.Dial(network, addr)
 }
 
 // markInitialRelayConnect persists that the relay has been reached at least once
@@ -301,7 +333,6 @@ func markInitialRelayConnect() {
 }
 
 func (r *RelayComm) writeBytes(conn *websocket.Conn, data []byte) error {
-	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 		log.Printf("RelayComm: Send failed: %v", err)
 		return err
