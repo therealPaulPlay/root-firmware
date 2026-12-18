@@ -12,7 +12,7 @@ import (
 
 // congestedDynamicStreamQuality returns a connection that just got congested, leaving bps for all streams together
 func congestedDynamicStreamQuality(bps float64) dynamicStreamQuality {
-	return dynamicStreamQuality{isCongested: true, congestedStreamBps: bps, lastCongestedAt: time.Now()}
+	return dynamicStreamQuality{isCongested: true, lowPrioThroughputBps: bps, lastCongestedAt: time.Now()}
 }
 
 func TestDynamicStreamQualityCutsAndRecovers(t *testing.T) {
@@ -39,23 +39,26 @@ func TestDynamicStreamQualityCutsAndRecovers(t *testing.T) {
 		now = now.Add(200 * time.Millisecond)
 		q.trackLowPrioQueueWrite(message(1_500_000/8/5, 0), i == 4, now) // 1.5 Mbit/s gets through
 	}
-	if !q.isCongested || q.congestedStreamBps > 1_500_000 {
-		t.Fatalf("expected an estimate below 1.5 Mbit/s after a second of backlog, got %.2f Mbit/s", q.congestedStreamBps/1e6)
+	if !q.isCongested || q.lowPrioThroughputBps > 1_500_000 {
+		t.Fatalf("expected a throughput below 1.5 Mbit/s after a second of backlog, got %.2f Mbit/s", q.lowPrioThroughputBps/1e6)
 	}
 	if q.trackLowPrioQueueWrite(message(0, 0), false, now.Add(time.Second)); q.lastCongestedAt != now.Add(time.Second) {
 		t.Errorf("bps grows while the backlog lasts")
 	}
-	if q.trackLowPrioQueueWrite(message(0, 2*time.Second), false, now); q.congestedStreamBps > 0 {
-		t.Errorf("a 2s queue wait left the stream %.2f Mbit/s", q.congestedStreamBps/1e6)
+	if q.trackLowPrioQueueWrite(message(0, 2*time.Second), false, now); q.streamBpsBudget() > 300_000 {
+		t.Errorf("a 2s queue wait left the stream %.2f Mbit/s", q.streamBpsBudget()/1e6)
 	}
-	if q.trackLowPrioQueueWrite(message(0, 100*time.Millisecond), false, now); q.congestedStreamBps < 1_000_000 {
-		t.Errorf("a 0.1s queue wait cut the stream to %.2f Mbit/s", q.congestedStreamBps/1e6)
+	if q.trackLowPrioQueueWrite(message(0, 100*time.Millisecond), false, now); q.streamBpsBudget() < 1_000_000 {
+		t.Errorf("a 0.1s queue wait cut the stream to %.2f Mbit/s", q.streamBpsBudget()/1e6)
 	}
-	q.trackLowPrioQueueWrite(message(0, 0), true, now) // Backlog sent
+	q.trackLowPrioQueueWrite(message(0, 2*time.Second), false, now)
+	if q.trackLowPrioQueueWrite(message(0, 0), true, now); q.streamBpsBudget() < 1_400_000 { // Backlog sent
+		t.Errorf("expected a restart at the measured throughput once the backlog is sent, got %.2f Mbit/s", q.streamBpsBudget()/1e6)
+	}
 
-	q.lastCongestedAt = time.Now().Add(-6 * time.Second)
+	q.lastCongestedAt = time.Now().Add(-10 * time.Second)
 	if q.isConnInsufficientForFullQuality() {
-		t.Errorf("expected full quality 6s after the congestion, got %.2f Mbit/s", q.streamBpsBudget()/1e6)
+		t.Errorf("expected full quality 10s after the congestion, got %.2f Mbit/s", q.streamBpsBudget()/1e6)
 	}
 	activeVideoStreamCount.Store(2)
 	if !q.isConnInsufficientForFullQuality() {

@@ -21,13 +21,14 @@ const (
 )
 
 type dynamicStreamQuality struct {
-	mu                 sync.Mutex
-	isCongested        bool
-	congestedStreamBps float64 // Bps stream gets reduced to
-	lastCongestedAt    time.Time
+	mu                   sync.Mutex
+	isCongested          bool
+	lowPrioThroughputBps float64 // Of the last congested backlog
+	lastCongestedAt      time.Time
 
 	backlogStartedAt      time.Time // Zero while lowPrioSendChan flows well
 	bitsSentDuringBacklog int
+	lastMsgBacklogWait    time.Duration // Last message's time spent in the backlog (from queued to sent)
 }
 
 // WebSocket measurements (low-priority queue only) ----------------------------------------------------------------------------
@@ -40,6 +41,7 @@ func (q *dynamicStreamQuality) trackLowPrioQueueWrite(message queuedMessage, isL
 	if isLowPrioSendQueueEmpty {
 		// No backlog ---
 		q.backlogStartedAt = time.Time{}
+		q.lastMsgBacklogWait = 0
 	} else {
 		// Has backlog, use it to measure the bandwidth ---
 		if q.backlogStartedAt.IsZero() {
@@ -65,8 +67,8 @@ func (q *dynamicStreamQuality) trackLowPrioQueueWrite(message queuedMessage, isL
 			log.Printf("RelayComm: Reducing stream quality, connection bandwidth insufficient (%.2f Mbit/s)", lowPrioThroughputBps/1e6)
 		}
 		q.isCongested = true
-		queueWait := now.Sub(message.queuedAt)
-		q.congestedStreamBps = lowPrioThroughputBps * (1 - queueWait.Seconds()/backlogSendTime.Seconds()) // Leave room to send the backlog within backlogSendTime
+		q.lowPrioThroughputBps = lowPrioThroughputBps
+		q.lastMsgBacklogWait = now.Sub(message.queuedAt)
 		q.lastCongestedAt = now
 	}
 }
@@ -76,6 +78,7 @@ func (q *dynamicStreamQuality) resetBacklog() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.backlogStartedAt = time.Time{}
+	q.lastMsgBacklogWait = 0
 }
 
 // Bandwidth estimation ---------------------------------------------------------------------
@@ -91,8 +94,12 @@ func (q *dynamicStreamQuality) streamBpsBudget() float64 {
 		return maxStreamBpsBudget
 	}
 
-	// Grows over time (by a factor of 1.2)
-	streamBpsBudget := max(minBpsPerStreamViewer*streamViewerCount, q.congestedStreamBps) * math.Pow(1.2, time.Since(q.lastCongestedAt).Seconds())
+	// Leave room to send the queued data within backlogSendTime
+	streamShareOfThroughput := 1 - q.lastMsgBacklogWait.Seconds()/backlogSendTime.Seconds()
+
+	// Grows slowly at first, then faster (2x after 8s)
+	growth := math.Exp2(math.Pow(time.Since(q.lastCongestedAt).Seconds()/8, 2))
+	streamBpsBudget := max(minBpsPerStreamViewer*streamViewerCount, q.lowPrioThroughputBps*streamShareOfThroughput*growth)
 	if streamBpsBudget >= maxStreamBpsBudget {
 		q.isCongested = false
 		log.Println("RelayComm: Full stream quality restored, connection recovered")
