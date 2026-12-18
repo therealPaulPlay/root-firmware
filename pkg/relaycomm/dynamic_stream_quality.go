@@ -13,13 +13,11 @@ import (
 
 // bps = bits per second
 const (
-	fullQualityVideoBps            = globals.CameraBitsPerSecond
-	fullQualityAudioBps            = globals.AudioBitsPerSecond
-	fullQualityStreamBps           = fullQualityVideoBps + fullQualityAudioBps
-	audioFractionOfBandwidth       = float64(fullQualityAudioBps) / fullQualityStreamBps
-	minStreamAudioSampleRate       = globals.AudioSampleRate / 3
-	bpsDoublingTimeAfterCongestion = 4 * time.Second
-	backlogSendTime                = time.Second
+	fullQualityVideoBps      = globals.CameraBitsPerSecond
+	fullQualityAudioBps      = globals.AudioBitsPerSecond
+	fullQualityStreamBps     = fullQualityVideoBps + fullQualityAudioBps
+	minStreamAudioSampleRate = globals.AudioSampleRate / 3
+	backlogSendTime          = time.Second
 )
 
 type dynamicStreamQuality struct {
@@ -53,14 +51,13 @@ func (q *dynamicStreamQuality) trackLowPrioQueueWrite(message queuedMessage, isL
 		lowPrioThroughputBps := float64(q.bitsSentDuringBacklog) / backlogDuration.Seconds()
 		q.bitsSentDuringBacklog += 8 * len(message.bytes)
 
-		// Too short a backlog to measure the throughput
+		// Backlog too short to measure the throughput
 		if backlogDuration < time.Second {
 			return
 		}
 
 		// Bandwidth is enough for all streams at full quality, ignore backlog growth
-		fullQualityBps := float64(activeVideoStreamCount.Load()*fullQualityVideoBps + activeAudioStreamCount.Load()*fullQualityAudioBps)
-		if lowPrioThroughputBps >= fullQualityBps {
+		if lowPrioThroughputBps >= allStreamsFullQualityBps() {
 			return
 		}
 
@@ -83,43 +80,44 @@ func (q *dynamicStreamQuality) resetBacklog() {
 
 // Bandwidth estimation ---------------------------------------------------------------------
 
-// bpsPerStreamViewer returns each stream viewer's share of the estimated connection bandwidth
-func (q *dynamicStreamQuality) bpsPerStreamViewer() float64 {
+// streamBpsBudget returns all streams' bps budget
+func (q *dynamicStreamQuality) streamBpsBudget() float64 {
 	const minBpsPerStreamViewer = minStreamAudioSampleRate * globals.AudioBitsPerSample // Lowest audio quality (before no audio)
-	const maxEstimatedBps = globals.MaxConcurrentStreams * fullQualityStreamBps         // Every stream viewer at full quality
+	const maxStreamBpsBudget = globals.MaxConcurrentStreams * fullQualityStreamBps      // Every stream viewer at full quality
 	streamViewerCount := float64(max(1, activeVideoStreamCount.Load()))
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if !q.isCongested {
-		return maxEstimatedBps / streamViewerCount
+		return maxStreamBpsBudget
 	}
 
-	// Doubles every bpsDoublingTimeAfterCongestion
-	estimatedBps := max(minBpsPerStreamViewer*streamViewerCount, q.congestedStreamBps) * math.Exp2(time.Since(q.lastCongestedAt).Seconds()/bpsDoublingTimeAfterCongestion.Seconds())
-	if estimatedBps >= maxEstimatedBps {
+	// Grows over time (by a factor of 1.2)
+	streamBpsBudget := max(minBpsPerStreamViewer*streamViewerCount, q.congestedStreamBps) * math.Pow(1.2, time.Since(q.lastCongestedAt).Seconds())
+	if streamBpsBudget >= maxStreamBpsBudget {
 		q.isCongested = false
 		log.Println("RelayComm: Full stream quality restored, connection recovered")
 	}
-	return min(maxEstimatedBps, estimatedBps) / streamViewerCount
+	return min(maxStreamBpsBudget, streamBpsBudget)
+}
+
+// allStreamsFullQualityBps returns the bps of all running streams at full quality
+func allStreamsFullQualityBps() float64 {
+	return float64(activeVideoStreamCount.Load()*fullQualityVideoBps + activeAudioStreamCount.Load()*fullQualityAudioBps)
 }
 
 // isConnInsufficientForFullQuality reports whether the stream's video or audio gets reduced
 func (q *dynamicStreamQuality) isConnInsufficientForFullQuality() bool {
-	fullQualityBps := float64(fullQualityVideoBps)
-	if activeAudioStreamCount.Load() > 0 {
-		fullQualityBps += fullQualityAudioBps
-	}
-	return q.bpsPerStreamViewer() < fullQualityBps
+	return q.streamBpsBudget() < allStreamsFullQualityBps()
 }
 
-// availableVideoBpsPerStreamViewer returns what's left of each stream viewer's bandwidth after audio
-func (q *dynamicStreamQuality) availableVideoBpsPerStreamViewer() float64 {
-	bps := q.bpsPerStreamViewer()
-	sampleRate, noBudgetForAudio := maxAudioSampleRateWithinBandwidth(bps)
-	if activeAudioStreamCount.Load() == 0 || noBudgetForAudio {
-		return bps
+// availableVideoBpsPerStream returns what's left of the bandwidth after audio (per video stream)
+func (q *dynamicStreamQuality) availableVideoBpsPerStream() float64 {
+	streamBpsBudget := q.streamBpsBudget()
+	audioBps := 0.0
+	if sampleRate, noBudgetForAudio := maxAudioSampleRateWithinBandwidth(streamBpsBudget); !noBudgetForAudio {
+		audioBps = float64(activeAudioStreamCount.Load()) * float64(sampleRate*globals.AudioBitsPerSample)
 	}
-	return bps - float64(sampleRate*globals.AudioBitsPerSample)
+	return (streamBpsBudget - audioBps) / float64(max(1, activeVideoStreamCount.Load()))
 }
 
 // Stream quality adjustments -------------------------------------------------------------------
@@ -135,7 +133,7 @@ func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retai
 		b.availableFrameIntervals += globals.CameraGOPSize
 		return 0, 0 // GOP skipped
 	}
-	availableVideoBps := Get().dynamicStreamQuality.availableVideoBpsPerStreamViewer()
+	availableVideoBps := Get().dynamicStreamQuality.availableVideoBpsPerStream()
 	if availableVideoBps >= fullQualityVideoBps {
 		return len(frameSizes), len(frameSizes) // Full quality
 	}
@@ -152,9 +150,9 @@ func (b *videoStreamSendBudget) calcRetainedVideoFrames(frameSizes []int) (retai
 	return retainedFrameCount, len(frameSizes) + skippedGOPCount*globals.CameraGOPSize // Stretch the keyframe across skipped GOPs
 }
 
-// maxAudioSampleRateWithinBandwidth returns the highest audio sample rate a stream viewer's bandwidth allows, or noBudgetForAudio
-func maxAudioSampleRateWithinBandwidth(bpsPerStreamViewer float64) (sampleRate int, noBudgetForAudio bool) {
-	audioBps := bpsPerStreamViewer * audioFractionOfBandwidth
+// maxAudioSampleRateWithinBandwidth returns the highest audio sample rate the bandwidth allows, or noBudgetForAudio
+func maxAudioSampleRateWithinBandwidth(streamBpsBudget float64) (sampleRate int, noBudgetForAudio bool) {
+	audioBps := streamBpsBudget * fullQualityAudioBps / allStreamsFullQualityBps() // Each audio stream's share
 	for divisor := 1; ; divisor++ {
 		sampleRate = globals.AudioSampleRate / divisor
 		if sampleRate < minStreamAudioSampleRate {
@@ -169,7 +167,7 @@ func maxAudioSampleRateWithinBandwidth(bpsPerStreamViewer float64) (sampleRate i
 
 // reduceAudioChunkSize lowers the sample rate of an S16_LE mono PCM chunk to what the bandwidth allows
 func reduceAudioChunkSize(pcm []byte) (reducedPCM []byte, sampleRate int, noBudgetForAudio bool) {
-	sampleRate, noBudgetForAudio = maxAudioSampleRateWithinBandwidth(Get().dynamicStreamQuality.bpsPerStreamViewer())
+	sampleRate, noBudgetForAudio = maxAudioSampleRateWithinBandwidth(Get().dynamicStreamQuality.streamBpsBudget())
 
 	// No audio (not enough bandwidth for it)
 	if noBudgetForAudio {

@@ -10,7 +10,7 @@ import (
 	"root-firmware/pkg/globals"
 )
 
-// congestedDynamicStreamQuality returns a connection that just got congested, leaving bps for one stream viewer
+// congestedDynamicStreamQuality returns a connection that just got congested, leaving bps for all streams together
 func congestedDynamicStreamQuality(bps float64) dynamicStreamQuality {
 	return dynamicStreamQuality{isCongested: true, congestedStreamBps: bps, lastCongestedAt: time.Now()}
 }
@@ -55,27 +55,34 @@ func TestDynamicStreamQualityCutsAndRecovers(t *testing.T) {
 
 	q.lastCongestedAt = time.Now().Add(-6 * time.Second)
 	if q.isConnInsufficientForFullQuality() {
-		t.Errorf("expected full quality 6s after the congestion, got %.2f Mbit/s", q.bpsPerStreamViewer()/1e6)
+		t.Errorf("expected full quality 6s after the congestion, got %.2f Mbit/s", q.streamBpsBudget()/1e6)
 	}
 	activeVideoStreamCount.Store(2)
 	if !q.isConnInsufficientForFullQuality() {
-		t.Errorf("expected two viewers to split the estimate below full quality, got %.2f Mbit/s each", q.bpsPerStreamViewer()/1e6)
+		t.Errorf("expected two viewers to split the estimate below full quality, got %.2f Mbit/s for both", q.streamBpsBudget()/1e6)
 	}
 }
 
 func TestVideoGetsBandwidthAudioLeaves(t *testing.T) {
+	activeVideoStreamCount.Store(1)
+	defer activeVideoStreamCount.Store(0)
 	q := congestedDynamicStreamQuality(2_000_000)
-	if got := q.availableVideoBpsPerStreamViewer(); math.Abs(got-2_000_000) > 1000 {
+	if got := q.availableVideoBpsPerStream(); math.Abs(got-2_000_000) > 1000 {
 		t.Errorf("without audio, video gets %.3f Mbit/s, want 2 Mbit/s", got/1e6)
 	}
 	activeAudioStreamCount.Store(1)
 	defer activeAudioStreamCount.Store(0)
-	if got := q.availableVideoBpsPerStreamViewer(); math.Abs(got-(2_000_000-24000*globals.AudioBitsPerSample)) > 1000 {
+	if got := q.availableVideoBpsPerStream(); math.Abs(got-(2_000_000-24000*globals.AudioBitsPerSample)) > 1000 {
 		t.Errorf("with 24 kHz audio, video gets %.3f Mbit/s, want 1.616 Mbit/s", got/1e6)
 	}
 	q = congestedDynamicStreamQuality(1_000_000)
-	if got := q.availableVideoBpsPerStreamViewer(); math.Abs(got-1_000_000) > 1000 {
+	if got := q.availableVideoBpsPerStream(); math.Abs(got-1_000_000) > 1000 {
 		t.Errorf("without room for 16 kHz audio, video gets %.3f Mbit/s, want 1 Mbit/s", got/1e6)
+	}
+	activeVideoStreamCount.Store(2) // Only one of them has audio
+	q = congestedDynamicStreamQuality(4_000_000)
+	if got := q.availableVideoBpsPerStream(); math.Abs(got-(4_000_000-24000*globals.AudioBitsPerSample)/2) > 1000 {
+		t.Errorf("two video streams and one 24 kHz audio stream, video gets %.3f Mbit/s each, want 1.808 Mbit/s", got/1e6)
 	}
 }
 
@@ -103,6 +110,10 @@ func TestCalcRetainedVideoFrames(t *testing.T) {
 
 func TestReduceAudioChunkSize(t *testing.T) {
 	defer func(previous *RelayComm) { instance = previous }(instance)
+	activeVideoStreamCount.Store(1)
+	activeAudioStreamCount.Store(1)
+	defer activeVideoStreamCount.Store(0)
+	defer activeAudioStreamCount.Store(0)
 	pcm := []byte{0x01, 0x00, 0x03, 0x00, 0xFC, 0xFF, 0xFA, 0xFF, 0x0A, 0x00} // 1, 3, -4, -6 and 10 in a partial last group
 
 	for bps, want := range map[float64][]byte{
