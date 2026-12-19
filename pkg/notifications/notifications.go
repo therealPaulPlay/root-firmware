@@ -66,7 +66,7 @@ func Get() *Notifications {
 }
 
 // Enable registers a device for push notifications
-// The device must be paired. If an entry already exists for this device, it is overwritten
+// If an entry already exists for this device, it is overwritten
 func (n *Notifications) Enable(deviceID, fcmToken string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -220,8 +220,8 @@ func (n *Notifications) sendNotification(relayDomain, fcmToken, title, body, pro
 		data["imageEncrypted"] = "true"
 	}
 
-	// Data-only message: no top-level "notification" key so Android always
-	// routes through our custom messaging service, even when the app is backgrounded
+	// Data-only message without a top-level "notification" key so Android always
+	// routes through the custom messaging service, even when the app is backgrounded
 	message := map[string]any{
 		"token": fcmToken,
 		"data":  data,
