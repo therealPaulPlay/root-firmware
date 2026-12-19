@@ -18,7 +18,6 @@ type SFX struct {
 var instance *SFX
 var once sync.Once
 
-// Init initializes the SFX system
 func Init() error {
 	var initErr error
 	once.Do(func() {
@@ -49,8 +48,8 @@ func Get() *SFX {
 	return instance
 }
 
-// playTone generates a square wave at the specified frequency for the given duration.
-// Uses busy-wait for precise timing instead of time.Sleep which has too much jitter.
+// playTone generates a square wave at the specified frequency for the given duration
+// Uses busy-wait for precise timing (time.Sleep has too much jitter)
 func (s *SFX) playTone(frequency int, duration time.Duration) {
 	if s.pin == nil {
 		return
@@ -89,7 +88,7 @@ func (s *SFX) PlayStartup() {
 	}()
 }
 
-// PlayRecording plays a sound to indicate that recording is starting
+// PlayRecording plays a sound to indicate that the camera is now recording
 func (s *SFX) PlayRecording() {
 	if s.pin == nil {
 		return
@@ -102,7 +101,7 @@ func (s *SFX) PlayRecording() {
 	}()
 }
 
-// PlayStream plays a sound to indicate that streaming is starting
+// PlayStream plays a sound to indicate that the camera is now streaming
 func (s *SFX) PlayStream() {
 	if s.pin == nil {
 		return
@@ -117,7 +116,7 @@ func (s *SFX) PlayStream() {
 	}()
 }
 
-// PlayPairingSuccess plays a sound to indicate successful device pairing
+// PlayPairingSuccess plays a sound to indicate a device was paired successfully
 func (s *SFX) PlayPairingSuccess() {
 	if s.pin == nil {
 		return
@@ -128,8 +127,8 @@ func (s *SFX) PlayPairingSuccess() {
 	}()
 }
 
-// PlayCameraFailure plays a descending tone to indicate that the camera module failed
-// Not in a goroutine, since we want to await this before exiting
+// PlayCameraFailure plays a descending tone to indicate the camera module failed
+// Not in a goroutine, since we want to await this, right before exiting
 func (s *SFX) PlayCameraFailure() {
 	if s.pin == nil {
 		return
