@@ -18,7 +18,7 @@ Please refer to [this installation guide](https://rootprivacy.com/blog/building-
 
 ### Supported Raspberry Pi models
 
-- Pi Zero 2w
+- Pi Zero 2 W
 
 ## Contributing
 
