@@ -182,8 +182,8 @@ func (s *Storage) SaveRecording(eventID string, filePath string, duration float6
 	}
 
 	// Add to event log first
-	// If we crash immediately after this, the event log will reference non-existent files,
-	// which is better than orphaned files that can never be cleaned up
+	// If the system crashes immediately after this, the event log will reference non-existent files,
+	// which is better than orphaned files that will never be cleaned up
 	event := Event{
 		ID:             eventID,
 		Timestamp:      time.Now().UnixMilli(),
