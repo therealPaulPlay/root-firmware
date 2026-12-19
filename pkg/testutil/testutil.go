@@ -1,4 +1,3 @@
-// Package testutil provides shared test utilities for the firmware test suite
 package testutil
 
 import (
