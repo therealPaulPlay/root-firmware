@@ -205,7 +205,7 @@ func (u *Updater) StartUpdate() bool {
 	u.status = StatusDownloading
 
 	// Stop the schedule timer but keep the persisted config value
-	// so a power loss during update can recover it; cleared on success before reboot
+	// so a power loss during an update can recover it, it's cleared on success before reboot
 	if u.scheduleTimer != nil {
 		u.scheduleTimer.Stop()
 		u.scheduleTimer = nil
